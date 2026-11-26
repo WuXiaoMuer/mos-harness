@@ -1,0 +1,414 @@
+/* ═══════════════════════════════════════════════
+   主题补丁层（最后加载，覆盖所有残留硬编码深色）
+   目标：浅色主题下不再出现黑底元素
+   ═══════════════════════════════════════════════ */
+
+/* ── 头像 ── */
+.msg.user .msg-avatar {
+  background: color-mix(in srgb, var(--accent) 20%, var(--bg-3));
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent);
+}
+.msg.assistant .msg-avatar {
+  background: color-mix(in srgb, var(--purple) 18%, var(--bg-3));
+  border-color: color-mix(in srgb, var(--purple) 38%, transparent);
+  color: var(--purple);
+}
+
+/* ── 气泡基础 ── */
+.bubble {
+  background: var(--ai-bubble);
+  border-color: var(--ai-bubble-border);
+  color: var(--text);
+}
+.msg.user .bubble {
+  background: var(--user-bubble);
+  border-color: var(--user-bubble-border);
+  color: #fff;
+}
+.msg.error .bubble {
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-2));
+  border-color: color-mix(in srgb, var(--danger) 32%, transparent);
+}
+
+/* 自定义底色时不强制文字色（由 JS 按明暗决定） */
+.bubble.custom-bubble strong { color: inherit; }
+.bubble.custom-bubble code.inline-code {
+  background: rgba(128, 128, 128, 0.18);
+  border-color: rgba(128, 128, 128, 0.25);
+  color: inherit;
+}
+
+/* ── 引用块 ── */
+.bubble .md-quote {
+  border-left-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--text-2);
+}
+
+/* ── 链接 ── */
+.bubble a {
+  color: var(--accent);
+  border-bottom-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.bubble a:hover { border-bottom-color: var(--accent); }
+.msg.user .bubble a {
+  color: #fff;
+  border-bottom-color: rgba(255, 255, 255, 0.45);
+}
+
+/* ── 强调文字 ── */
+.bubble strong { color: var(--text); font-weight: 650; }
+.msg.user .bubble strong { color: #fff; }
+
+/* ── 行内代码 ── */
+.bubble code.inline-code {
+  background: var(--bg-4);
+  border-color: var(--line);
+  color: var(--text-2);
+}
+.msg.user .bubble code.inline-code {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+/* ── 代码块 ── */
+.code-block {
+  background: var(--code-bg);
+  border-color: var(--line);
+}
+.code-head {
+  background: var(--code-head);
+  border-bottom-color: var(--line);
+}
+.code-lang { color: var(--muted); }
+.code-copy {
+  background: var(--bg-3);
+  border-color: var(--line);
+  color: var(--muted);
+}
+.code-copy:hover { background: var(--bg-4); color: var(--text); }
+.code-block pre code { color: var(--text-2); }
+.code-block pre::-webkit-scrollbar-thumb { background: var(--line); }
+
+/* ── 表格 ── */
+.md-table-wrap { border-color: var(--line); }
+.md-table th,
+.md-table td { border-bottom-color: var(--line-soft); }
+.md-table th {
+  background: var(--bg-3);
+  color: var(--text-2);
+}
+.md-table tbody tr:hover { background: var(--accent-dim); }
+
+/* ── 消息底部信息 ── */
+.msg-meta { color: var(--muted-dim); }
+
+/* ── 身份设置里的头像框 ── */
+.identity-avatar {
+  background: var(--bg-3);
+  border-color: var(--line);
+}
+.identity-avatar:hover::after { background: rgba(0, 0, 0, 0.55); color: #fff; }
+.avatar-opt.active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+.color-opt.active {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* ── 附件缩略图 ── */
+.attach-item img,
+.msg-images img { border-color: var(--line); }
+
+/* ── 思维链 ── */
+.reasoning { border-left-color: color-mix(in srgb, var(--purple) 45%, var(--line)); }
+.reasoning summary { color: var(--purple); }
+.reasoning-content { color: var(--muted); }
+
+/* ── 状态栏 chip ── */
+.msg-status { color: var(--muted-dim); }
+.msg-status .chip {
+  background: var(--bg-3);
+  border-color: var(--line);
+  color: var(--muted);
+}
+.msg-status .chip.act:hover { background: var(--bg-4); color: var(--text); }
+.msg-status .chip.ok {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 32%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+}
+.msg-status .chip.warn {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 32%, transparent);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+.msg-status .chip.err {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 32%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+/* ── 进度条 ── */
+.progress-bar { background: var(--bg-4); }
+.progress-bar i { background: linear-gradient(90deg, var(--accent), var(--purple)); }
+.progress-bar.done i { background: linear-gradient(90deg, color-mix(in srgb, var(--ok) 70%, #000), var(--ok)); }
+.progress-bar.err i { background: linear-gradient(90deg, color-mix(in srgb, var(--danger) 70%, #000), var(--danger)); }
+.progress-label { color: var(--muted-dim); }
+
+/* ── 工具卡片 ── */
+.tool-card {
+  background: color-mix(in srgb, var(--purple) 6%, var(--bg-2));
+  border-color: color-mix(in srgb, var(--purple) 26%, var(--line));
+}
+.tool-head {
+  background: color-mix(in srgb, var(--purple) 10%, var(--bg-2));
+  border-bottom-color: color-mix(in srgb, var(--purple) 20%, var(--line));
+}
+.tool-head .tname { color: var(--purple); }
+.tool-head .tstate { background: var(--bg-4); color: var(--muted); }
+.tool-head .tstate.run { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.tool-head .tstate.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.tool-head .tstate.bad { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
+.tool-head .tms { color: var(--muted-dim); }
+.tool-body { color: var(--muted); }
+.tool-body .args { color: var(--muted-dim); }
+.tool-body .res { color: var(--text-2); }
+.tool-body .res.err { color: var(--danger); }
+.tool-spinner { border-color: var(--line); border-top-color: var(--purple); }
+
+/* ── 文件卡片（上传/产出）── */
+.file-card {
+  background: var(--accent-dim);
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
+}
+.file-card .fico { background: var(--bg-2); }
+.file-card .fname { color: var(--text); }
+.file-card .fmeta { color: var(--muted-dim); }
+.file-card button {
+  background: var(--bg-2);
+  border-color: var(--line);
+  color: var(--text-2);
+}
+.file-card button:hover { background: var(--bg-4); color: var(--text); }
+
+/* ── 轨迹面板 ── */
+.trace-panel { background: var(--bg-2); border-color: var(--line); }
+.trace-head { color: var(--muted); }
+.trace-head .arrow { color: var(--muted-dim); }
+.trace-head:hover { background: var(--bg-3); }
+.trace-body { border-top-color: var(--line-soft); }
+.trace-step { color: var(--muted); border-left-color: var(--line); }
+.trace-step::before { background: var(--line); }
+.trace-step.ok::before { background: var(--ok); }
+.trace-step.err::before { background: var(--danger); }
+.trace-step.tool::before { background: var(--purple); }
+.trace-step.file::before { background: var(--accent); }
+.trace-step .tlabel { color: var(--text-2); }
+.trace-step .tdetail { color: var(--muted-dim); }
+.trace-step .tms { color: var(--muted-dim); }
+
+/* ── 常用词 ── */
+.qp {
+  background: var(--bg-3);
+  border-color: var(--line);
+  color: var(--text-2);
+}
+.qp:hover {
+  background: var(--accent-dim);
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+  color: var(--accent);
+}
+.qp.add { color: var(--muted); }
+
+/* ── 会话列表 ── */
+.chat-item { color: var(--text-2); }
+.chat-item:hover { background: var(--bg-3); }
+.chat-item.active {
+  background: var(--accent-dim);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--text);
+}
+.chat-item .ci-sub { color: var(--muted-dim); }
+.chat-item .pin { color: var(--warn); }
+.chat-item .unread-dot { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.chat-item .ci-actions button { color: var(--muted); }
+.chat-item .ci-actions button:hover { color: var(--text); background: var(--bg-4); }
+.chat-del { color: var(--muted); }
+.chat-del:hover { color: var(--danger); }
+
+/* ── 回收站条目 ── */
+.trash-item { background: var(--bg-3); border-color: var(--line); }
+.trash-item .m { color: var(--muted); }
+
+/* ── 侧栏标签 ── */
+.side-tabs { background: var(--bg-3); border-color: var(--line); }
+.side-tab { color: var(--muted); }
+.side-tab:hover { color: var(--text); }
+.side-tab.active { background: var(--accent-dim); color: var(--accent); }
+
+/* ── 抽屉 / 弹窗 ── */
+.drawer-mask,
+.modal-mask { background: color-mix(in srgb, var(--bg) 72%, transparent); }
+.drawer,
+.modal {
+  background: var(--bg-2);
+  border-color: var(--line);
+  box-shadow: var(--shadow);
+}
+.drawer-head,
+.modal-head { border-bottom-color: var(--line); }
+.drawer-body::-webkit-scrollbar-thumb { background: var(--line); }
+.drawer-tab { color: var(--muted); }
+.drawer-tab:hover { color: var(--text); }
+.drawer-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.cfg-list { border-right-color: var(--line); }
+.cfg-list-item:hover { background: var(--bg-3); }
+.cfg-list-item.active {
+  background: var(--accent-dim);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.cfg-list-item .ci-model { color: var(--muted); }
+.cfg-list-item .ci-badge { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.cfg-list-item .ci-badge.paid { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.cfg-list-item .ci-badge.na { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
+
+/* ── 表单控件 ── */
+input[type='range'] { background: var(--bg-4); }
+input[type='range']::-webkit-slider-thumb { background: var(--accent); border-color: var(--bg-2); }
+.range-row .num {
+  background: var(--bg-3);
+  border-color: var(--line);
+  color: var(--text);
+}
+.switch .track { background: var(--bg-4); }
+.switch .track::after { background: var(--muted); }
+.switch input:checked + .track { background: var(--accent-dim); }
+.switch input:checked + .track::after { background: var(--accent); }
+
+/* ── 统计卡片 / 列表项 ── */
+.stat-card,
+.item-row,
+.test-result {
+  background: var(--bg-3);
+  border-color: var(--line);
+}
+.stat-card .k { color: var(--muted); }
+.stat-card .v { color: var(--text); }
+.stat-card .s { color: var(--muted-dim); }
+.item-row .m { color: var(--muted); }
+.item-row .del { color: var(--muted); }
+.item-row .del:hover { color: var(--danger); }
+.test-result.ok { border-color: color-mix(in srgb, var(--ok) 35%, transparent); color: var(--ok); }
+.test-result.fail { border-color: color-mix(in srgb, var(--danger) 35%, transparent); color: var(--danger); }
+
+/* ── 审计日志 ── */
+.audit-line { color: var(--muted); border-bottom-color: var(--line-soft); }
+.audit-line .ts { color: var(--muted-dim); }
+.audit-line .ok { color: var(--ok); }
+.audit-line .bad { color: var(--danger); }
+
+/* ── 上下文提示 chip ── */
+.ctx-chip {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.ctx-chip.warn {
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 28%, transparent);
+}
+.ctx-chip.tool {
+  background: color-mix(in srgb, var(--purple) 12%, transparent);
+  color: var(--purple);
+  border-color: color-mix(in srgb, var(--purple) 28%, transparent);
+}
+
+/* ── 拖拽上传区 ── */
+.drop-zone { border-color: var(--line); color: var(--muted); }
+.drop-zone:hover,
+.drop-zone.dragover {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--text);
+}
+
+/* ── 欢迎页 ── */
+.tip { background: var(--bg-2); border-color: var(--line); color: var(--muted); }
+.tip b { color: var(--text-2); }
+
+/* ── 错误框 ── */
+.err-box {
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-2));
+  border-color: color-mix(in srgb, var(--danger) 32%, transparent);
+  color: var(--danger);
+}
+
+/* ── 输入区 ── */
+.composer { background: var(--bg-2); border-top-color: var(--line); }
+.composer-box { background: var(--bg-3); border-color: var(--line); }
+.composer-box:focus-within { border-color: var(--accent); }
+#input { color: var(--text); }
+#input::placeholder { color: var(--muted-dim); }
+.composer-hint { color: var(--muted-dim); }
+.icon-btn { color: var(--muted); }
+.icon-btn:hover { background: var(--bg-4); color: var(--text); }
+.attach-rm { background: var(--danger); color: #fff; }
+
+/* ── 顶栏 / 侧栏 ── */
+.sidebar { background: var(--bg-2); border-right-color: var(--line); }
+.topbar { background: var(--bg-2); border-bottom-color: var(--line); }
+.topbar-model { background: var(--bg-3); border-color: var(--line); color: var(--muted); }
+.side-foot { color: var(--muted); border-top-color: var(--line); }
+.brand-text { color: var(--text); }
+.side-label { color: var(--muted); }
+
+/* ── 按钮 ── */
+.btn { background: var(--bg-3); border-color: var(--line); color: var(--text); }
+.btn:hover:not(:disabled) { background: var(--bg-4); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: var(--accent-2); border-color: var(--accent-2); }
+.btn-ghost { background: transparent; }
+.btn-danger {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+  color: var(--danger);
+}
+.btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+
+/* ── 空状态 / 打字 ── */
+.empty-hint { color: var(--muted); }
+.typing { color: var(--muted); }
+.cursor-blink { background: var(--accent); }
+
+/* ── 滚动条 ── */
+.messages::-webkit-scrollbar-thumb,
+.chat-list::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-color: var(--bg);
+}
+
+/* ── 浅色主题专属微调 ── */
+[data-theme$='-light'] .bubble { box-shadow: 0 1px 2px rgba(20, 30, 60, 0.05); }
+[data-theme$='-light'] .msg.user .bubble { box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 25%, transparent); }
+[data-theme$='-light'] .code-block { box-shadow: inset 0 0 0 1px var(--line-soft); }
+[data-theme$='-light'] .drawer-mask,
+[data-theme$='-light'] .modal-mask { background: rgba(30, 40, 60, 0.28); }
+[data-theme$='-light'] ::-webkit-scrollbar-thumb { background: var(--bg-4); }
+
+/* ── 补充：style.css 残留 ── */
+.brand-dot { background: linear-gradient(135deg, var(--accent), var(--purple)); box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 60%, transparent); }
+.bubble code { background: var(--bg-4); color: var(--text-2); }
+.bubble pre { background: var(--code-bg); border-color: var(--line); }
+.reasoning summary { color: var(--purple); }
+.reasoning-content { color: var(--muted); }
+.dot.ok { box-shadow: 0 0 8px color-mix(in srgb, var(--ok) 55%, transparent); }
+.sidebar { box-shadow: none; }
+@media (max-width: 760px) {
+  .sidebar { box-shadow: 0 0 40px rgba(0,0,0,.35); }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "moss-chat",
+  "version": "1.2.0",
+  "description": "本地多配置 AI 对话工具，内置免费模型配置与 Agent Harness",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js --open",
+    "test": "node test.js",
+    "test:harness": "node test-harness.js",
+    "test:all": "node test-lib.js && node test-markdown.js && node test-harness.js && node test-harness-e2e.js",
+    "icons": "python build/make_icons.py",
+    "build": "node build/build.js",
+    "build:all": "node build/build.js --all"
+  },
+  "keywords": [
+    "ai",
+    "chat",
+    "moss",
+    "agent",
+    "harness",
+    "openai-compatible",
+    "local"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}

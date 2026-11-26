@@ -1,0 +1,603 @@
+/* ═══════════════════════════════════════════════
+   简洁状态栏 / 折叠文件 / 建议按钮 / 询问卡片 / SVG 图标
+   ═══════════════════════════════════════════════ */
+
+/* ── 一、紧凑状态栏（参考图1风格，无边框）── */
+.msg-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+  padding: 0 2px;
+  font-size: 11.5px;
+  color: var(--muted-dim);
+  font-family: var(--font-ui);
+  border: none;
+  background: none;
+}
+.msg-status .sb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  line-height: 1;
+}
+.msg-status .sb-item svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  opacity: .75;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.msg-status .sb-item b {
+  font-weight: 500;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.msg-status .sb-sep {
+  width: 1px;
+  height: 10px;
+  background: var(--line);
+  opacity: .6;
+}
+.msg-status .sb-item.act { cursor: pointer; }
+.msg-status .sb-item.act:hover { color: var(--accent); }
+.msg-status .sb-item.act:hover svg { opacity: 1; }
+
+/* 兼容旧的 chip（历史残留） */
+.msg-status .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted-dim);
+  font-size: 11.5px;
+}
+.msg-status .chip.ok { color: color-mix(in srgb, var(--ok) 80%, var(--muted)); }
+.msg-status .chip.warn { color: var(--warn); }
+.msg-status .chip.err { color: var(--danger); }
+
+/* ── 二、文件折叠展示 ── */
+.files-group {
+  margin: 8px 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg-2));
+  overflow: hidden;
+}
+.files-group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-2);
+  user-select: none;
+}
+.files-group-head:hover { background: var(--bg-3); }
+.files-group-head svg {
+  width: 13px;
+  height: 13px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  opacity: .8;
+}
+.files-group-head .fgh-arrow {
+  margin-left: auto;
+  font-size: 9px;
+  opacity: .5;
+  transition: transform .18s;
+}
+.files-group.open .fgh-arrow { transform: rotate(90deg); }
+.files-group-head .fgh-count {
+  font-size: 10.5px;
+  padding: 0 6px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-family: var(--mono);
+}
+
+.files-group-body {
+  display: none;
+  border-top: 1px solid var(--line);
+  padding: 4px;
+}
+.files-group.open .files-group-body { display: block; }
+
+/* 单个文件行（紧凑） */
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: default;
+}
+.file-row:hover { background: var(--bg-3); }
+.file-row svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  color: var(--accent);
+}
+.file-row .fr-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-row .fr-acts {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity .13s;
+}
+.file-row:hover .fr-acts { opacity: 1; }
+.file-row .fr-acts button {
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+}
+.file-row .fr-acts button:hover { color: var(--accent); background: var(--bg-4); }
+.file-row .fr-acts svg { width: 13px; height: 13px; color: inherit; }
+
+/* ── 三、工具调用折叠（不挡正文）── */
+.tool-group {
+  margin: 8px 0 4px;
+  border: 1px solid color-mix(in srgb, var(--purple) 22%, var(--line));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--purple) 5%, var(--bg-2));
+  overflow: hidden;
+}
+.tool-group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-2);
+  user-select: none;
+}
+.tool-group-head:hover { background: color-mix(in srgb, var(--purple) 10%, var(--bg-2)); }
+.tool-group-head svg {
+  width: 13px;
+  height: 13px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  color: var(--purple);
+}
+.tool-group-head .tgh-arrow {
+  margin-left: auto;
+  font-size: 9px;
+  opacity: .5;
+  transition: transform .18s;
+}
+.tool-group.open .tgh-arrow { transform: rotate(90deg); }
+.tool-group-head .tgh-count {
+  font-size: 10.5px;
+  padding: 0 6px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--purple) 18%, transparent);
+  color: var(--purple);
+  font-family: var(--mono);
+}
+.tool-group-head .tgh-spin {
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid color-mix(in srgb, var(--purple) 30%, transparent);
+  border-top-color: var(--purple);
+  border-radius: 50%;
+  animation: spin .8s linear infinite;
+}
+.tool-group-body {
+  display: none;
+  border-top: 1px solid color-mix(in srgb, var(--purple) 18%, var(--line));
+  padding: 6px;
+}
+.tool-group.open .tool-group-body { display: block; }
+
+/* 工具组内的卡片简化 */
+.tool-group-body .tool-card {
+  margin: 5px 0;
+  animation: none;
+}
+
+/* ── 四、AI 建议的下一步按钮 ── */
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 10px 0 2px;
+  animation: msgIn .26s ease-out both;
+}
+.sug-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .14s, transform .1s, border-color .14s;
+}
+.sug-btn:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.sug-btn:active { transform: translateY(0); }
+.sug-btn svg {
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+}
+.sug-btn.primary {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.sug-btn.primary:hover { background: var(--accent-2); }
+.sug-btn.muted {
+  background: var(--bg-3);
+  border-color: var(--line);
+  color: var(--text-2);
+}
+.sug-btn.muted:hover { background: var(--bg-4); border-color: var(--line); }
+
+/* ── 五、询问卡片（AI 提问 + 选项 + 自定义输入）── */
+.ask-card {
+  margin: 10px 0 4px;
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warn) 6%, var(--bg-2));
+  overflow: hidden;
+  animation: msgIn .26s ease-out both;
+}
+.ask-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px 8px;
+}
+.ask-head svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  stroke: var(--warn);
+  fill: none;
+  stroke-width: 1.7;
+  margin-top: 1px;
+}
+.ask-question {
+  flex: 1;
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.55;
+}
+.ask-options {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 12px 10px;
+}
+.ask-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: border-color .14s, background .14s, color .14s;
+}
+.ask-opt:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: var(--bg-3);
+  color: var(--text);
+}
+.ask-opt .ao-idx {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: 5px;
+  background: var(--bg-4);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-family: var(--mono);
+  display: grid;
+  place-items: center;
+}
+.ask-opt:hover .ao-idx { background: var(--accent-dim); color: var(--accent); }
+.ask-opt .ao-check {
+  margin-left: auto;
+  color: var(--accent);
+  opacity: 0;
+}
+.ask-opt:hover .ao-check { opacity: 1; }
+
+.ask-custom {
+  display: flex;
+  gap: 6px;
+  padding: 0 12px 11px;
+}
+.ask-custom input {
+  flex: 1;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text);
+  padding: 7px 10px;
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  min-width: 0;
+}
+.ask-custom input:focus { border-color: var(--accent); }
+.ask-custom input::placeholder { color: var(--muted-dim); }
+.ask-custom button {
+  flex: 0 0 auto;
+  padding: 7px 14px;
+  border-radius: 7px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-size: 12.5px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.ask-custom button:hover { background: var(--accent-2); }
+.ask-custom button:disabled { opacity: .45; cursor: not-allowed; }
+
+/* 已作答状态 */
+.ask-card.answered {
+  opacity: .62;
+  pointer-events: none;
+  border-color: var(--line);
+  background: var(--bg-2);
+}
+.ask-card.answered .ask-opt:hover { border-color: var(--line); background: var(--bg-2); }
+.ask-answered-tag {
+  font-size: 11px;
+  color: var(--ok);
+  padding: 0 12px 9px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ask-answered-tag svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 2.2; }
+
+/* ── 六、权限选择器 ── */
+.perm-select {
+  position: relative;
+  display: inline-flex;
+}
+.perm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px 4px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-3);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color .14s, background .14s;
+}
+.perm-btn:hover { background: var(--bg-4); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.perm-btn svg {
+  width: 13px;
+  height: 13px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  flex: 0 0 13px;
+}
+.perm-btn .pb-caret {
+  font-size: 8px;
+  opacity: .55;
+  margin-left: 1px;
+}
+.perm-btn.readonly { color: var(--muted); }
+.perm-btn.workspace { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.perm-btn.full { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 38%, var(--line)); }
+
+.perm-menu {
+  position: fixed;
+  z-index: 300;
+  min-width: 210px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  padding: 5px;
+  animation: menuIn .12s ease-out;
+}
+.perm-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text-2);
+  border: 1px solid transparent;
+}
+.perm-item:hover { background: var(--bg-3); color: var(--text); }
+.perm-item.active {
+  background: var(--accent-dim);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--accent);
+}
+.perm-item svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+}
+.perm-item .pi-name { flex: 1; }
+.perm-item .pi-check { font-size: 11px; opacity: 0; }
+.perm-item.active .pi-check { opacity: 1; }
+.perm-item .pi-desc {
+  font-size: 10.5px;
+  color: var(--muted-dim);
+  display: block;
+  margin-top: 1px;
+}
+
+/* ── 七、思考强度拖拽滑块 ── */
+.effort-widget {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.effort-track {
+  position: relative;
+  width: 74px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+}
+.effort-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--bg-4);
+  overflow: hidden;
+}
+.effort-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent), var(--purple));
+  transition: width .18s ease, background .25s;
+}
+.effort-track.lv-none .effort-fill { background: var(--line); }
+.effort-track.lv-low .effort-fill { background: var(--ok); }
+.effort-track.lv-medium .effort-fill { background: var(--accent); }
+.effort-track.lv-high .effort-fill { background: linear-gradient(90deg, var(--accent), var(--purple)); }
+
+.effort-knob {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 2px solid var(--bg-2);
+  transform: translate(-50%, -50%);
+  transition: left .18s ease, box-shadow .15s;
+  box-shadow: 0 1px 3px rgba(0,0,0,.35);
+  pointer-events: none;
+}
+.effort-track:hover .effort-knob { box-shadow: 0 0 0 4px var(--accent-dim); }
+.effort-track.dragging .effort-knob { transition: none; }
+
+.effort-label {
+  font-size: 10.5px;
+  font-family: var(--mono);
+  color: var(--muted-dim);
+  min-width: 30px;
+}
+.effort-track.lv-low + .effort-label { color: var(--ok); }
+.effort-track.lv-medium + .effort-label { color: var(--accent); }
+.effort-track.lv-high + .effort-label { color: var(--purple); }
+
+/* ── 八、composer-bar 更简洁（无边框）── */
+.composer-bar {
+  border: none;
+  background: none;
+  gap: 10px;
+}
+.composer-bar .icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+}
+.composer-bar .icon-btn svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* pill-btn 去边框化 */
+.pill-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 8px;
+}
+.pill-btn:hover {
+  background: var(--bg-3);
+  border: none;
+}
+.ctx-ring-btn {
+  border: none;
+  padding: 3px 7px 3px 3px;
+}
+.ctx-ring-btn:hover {
+  background: var(--bg-3);
+  border: none;
+}
+
+@media (max-width: 760px) {
+  .msg-status { gap: 10px; font-size: 11px; }
+  .msg-status .sb-sep { display: none; }
+  .effort-track { width: 56px; }
+}

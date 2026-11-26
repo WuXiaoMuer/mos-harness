@@ -1,0 +1,2354 @@
+'use strict';
+/**
+ * MOSS Chat - 本地多配置 AI 对话工具
+ * 零依赖：仅使用 Node.js 内置模块（需 Node 18+，实测 Node 24）
+ */
+const http = require('http');
+const fs = require('fs');
+const fsp = require('fs/promises');
+const path = require('path');
+const crypto = require('crypto');
+const os = require('os');
+
+// 核心能力模块
+const ctxlib = require('./lib/context');
+const memlib = require('./lib/memory');
+const statslib = require('./lib/stats');
+const toolslib = require('./lib/tools');
+const docslib = require('./lib/docs');
+const { TaskTrace, saveTask, extractFiles } = require('./lib/tasks');
+const { createHarness } = require('./lib/harness');
+const { callModel: harnessCallModel } = require('./lib/modelcall');
+
+const ROOT = __dirname;
+const PUBLIC_DIR = path.join(ROOT, 'public');
+
+// 读取 .env（极简实现，避免引入 dotenv 依赖）
+(function loadDotEnv() {
+  const candidates = [
+    path.join(ROOT, '.env'),
+    process.execPath ? path.join(path.dirname(process.execPath), '.env') : null,
+  ].filter(Boolean);
+  for (const file of candidates) {
+    let raw;
+    try {
+      raw = fs.readFileSync(file, 'utf8');
+    } catch {
+      continue;
+    }
+    for (const line of raw.split(/\r?\n/)) {
+      const s = line.trim();
+      if (!s || s.startsWith('#')) continue;
+      const eq = s.indexOf('=');
+      if (eq < 0) continue;
+      const k = s.slice(0, eq).trim();
+      let v = s.slice(eq + 1).trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+        v = v.slice(1, -1);
+      }
+      if (k && process.env[k] === undefined) process.env[k] = v;
+    }
+  }
+})();
+
+// 静态资源：打包后由 assets.js 的 import 声明嵌入，源码模式回落到 fs
+let ASSET_GET = () => null;
+let EMBEDDED_MODE = false;
+try {
+  // eslint-disable-next-line global-require
+  const mod = require('./assets.js');
+  ASSET_GET = mod.getAsset;
+  EMBEDDED_MODE = mod.hasEmbedded();
+} catch {
+  ASSET_GET = () => null;
+  EMBEDDED_MODE = false;
+}
+
+// 数据目录：MOSS_CHAT_DATA 可覆盖；缺省放在可执行文件同级 data/
+const dataRoot = (() => {
+  if (process.env.MOSS_CHAT_DATA) return path.resolve(process.env.MOSS_CHAT_DATA);
+  // 打包后 process.execPath 指向 exe，取它所在目录
+  const isPacked = EMBEDDED_MODE || /[\\/](moss-chat|MOSS Chat)(\.exe)?$/i.test(process.execPath || '');
+  const base = isPacked ? path.dirname(process.execPath) : ROOT;
+  return path.join(base, 'data');
+})();
+const DATA_DIR = dataRoot;
+const CHAT_DIR = path.join(DATA_DIR, 'chats');
+const CONFIG_FILE = path.join(DATA_DIR, 'configs.json');
+const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || '127.0.0.1';
+
+// ── Agent Harness ──
+const WORKSPACE = process.env.MOSS_CHAT_WORKSPACE
+  ? path.resolve(process.env.MOSS_CHAT_WORKSPACE)
+  : path.join(os.homedir(), 'MOSS-Chat-Workspace');
+const HARNESS = createHarness({
+  dataDir: DATA_DIR,
+  workspace: WORKSPACE,
+  callModel: (cfg, messages, opts) => harnessCallModel(cfg, messages, opts),
+});
+const { registry: TOOL_REG, hooks: HOOKS, approval: APPROVAL, agent: AGENT } = HARNESS;
+
+// 让 toolslib.callTool 能执行 registry 里的插件工具
+toolslib.attachRegistry(TOOL_REG, WORKSPACE);
+
+// ───────────────────────── 工具函数 ─────────────────────────
+const uid = (p = '') => p + crypto.randomBytes(8).toString('hex');
+
+async function readJson(file, fallback) {
+  try {
+    return JSON.parse(await fsp.readFile(file, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeJson(file, data) {
+  const tmp = file + '.tmp';
+  await fsp.writeFile(tmp, JSON.stringify(data, null, 2), 'utf8');
+  await fsp.rename(tmp, file);
+}
+
+// ───────────────────────── 默认配置 ─────────────────────────
+// API Key 一律从环境变量读取，源码与仓库中不出现任何真实密钥。
+const MOSS_KEY = process.env.MOSS_API_KEY || '';
+const MOYUHUT_KEY = process.env.MOYUHUT_API_KEY || '';
+
+function defaultConfigs() {
+  const base = 'https://api.mosi.cn';
+  const mk = (o) => ({
+    id: uid('cfg_'),
+    baseUrl: base,
+    apiKey: MOSS_KEY,
+    protocol: 'openai-chat',
+    maxTokens: 8192,
+    temperature: null,
+    topP: null,
+    topK: null,
+    presencePenalty: null,
+    frequencyPenalty: null,
+    reasoningEffort: 'default', // none | low | medium | high
+    reasoningBudget: null,
+    streamMode: 'auto',
+    concurrency: 3,
+    timeoutMs: 180000,
+    systemPrompt: '',
+    contextBudget: 24000, // 上下文 token 预算
+    features: {
+      memory: true, // 注入长期记忆
+      kb: true, // 注入知识库检索
+      tools: null, // null = 跟随权限层自动；false = 显式禁用
+      keepRecent: 8,
+      kbTopK: 4,
+    },
+    usable: true,
+    createdAt: new Date().toISOString(),
+    ...o,
+  });
+  const list = [
+    mk({
+      name: 'Nex-N2.6 · 免费多模态',
+      model: 'nex-n2.6',
+      protocol: 'openai-chat',
+      note: '推理模型：max_tokens 会被思维链占用，建议 ≥2048。支持文本/图片/视频入参、函数调用。限时免费 0 积分。',
+      isDefault: true,
+    }),
+    mk({
+      name: 'MOSS-VL-1.0 · 免费视觉',
+      model: 'moss-vl-1.0',
+      protocol: 'openai-chat',
+      maxTokens: 4096,
+      streamMode: 'nonstream',
+      note: 'Beta 视觉理解模型，纯图片/视频→文本，无思维链。只接受带图的请求，纯文本会 400。不支持流式。限时免费。',
+      isDefault: true,
+    }),
+    mk({
+      name: 'MOSS-VL-Realtime-1.0 · 免费实时',
+      model: 'moss-vl-realtime-1.0',
+      protocol: 'realtime',
+      usable: false,
+      note: '实时视频理解，只能走 WebSocket：wss://api.mosi.cn/v1/realtime?model=moss-vl-realtime-1.0。本对话工具不支持，仅作占位说明。限时免费。',
+      isDefault: true,
+    }),
+  ];
+  return { activeId: list[0].id, configs: list };
+}
+
+async function loadConfigs() {
+  let st = await readJson(CONFIG_FILE, null);
+  const defaults = defaultConfigs();
+
+  if (!st || !Array.isArray(st.configs) || st.configs.length === 0) {
+    st = defaults;
+    await writeJson(CONFIG_FILE, st);
+  } else {
+    let changed = false;
+
+    // 迁移 1：补齐新增字段
+    for (const c of st.configs) {
+      if (!c.streamMode) {
+        c.streamMode = c.model === 'moss-vl-1.0' ? 'nonstream' : 'auto';
+        changed = true;
+      }
+      if (c.contextBudget == null) {
+        c.contextBudget = 24000;
+        changed = true;
+      }
+      if (!c.reasoningEffort) {
+        c.reasoningEffort = 'default';
+        changed = true;
+      }
+      if (!c.features) {
+        c.features = { memory: true, kb: true, tools: null, keepRecent: 8, kbTopK: 4 };
+        changed = true;
+      } else {
+        const df = { memory: true, kb: true, tools: null, keepRecent: 8, kbTopK: 4 };
+        for (const [k, v] of Object.entries(df)) {
+          if (c.features[k] === undefined) {
+            c.features[k] = v;
+            changed = true;
+          }
+        }
+        // 旧版本把 tools 写成 false 当「默认」，这里升级为 null（跟随权限）
+        if (c.features.tools === false && c._toolsMigrated !== true) {
+          c.features.tools = null;
+          c._toolsMigrated = true;
+          changed = true;
+        }
+      }
+      for (const f of ['topK', 'presencePenalty', 'frequencyPenalty', 'reasoningBudget']) {
+        if (c[f] === undefined) {
+          c[f] = null;
+          changed = true;
+        }
+      }
+    }
+
+    // 迁移 2：补齐缺失的内置配置（按 baseUrl + model 判重，不覆盖用户改动）
+    const sig = (c) => `${(c.baseUrl || '').replace(/\/+$/, '')}|${c.model}`;
+    const existing = new Set(st.configs.map(sig));
+    for (const d of defaults.configs) {
+      if (!existing.has(sig(d))) {
+        // 若同名已存在则不重复添加
+        if (st.configs.some((c) => c.name === d.name)) continue;
+        st.configs.push(d);
+        changed = true;
+      }
+    }
+
+    // 迁移 3：为空 Key 的内置配置补上环境变量里的 Key
+    for (const c of st.configs) {
+      if (!c.apiKey) {
+        if ((c.baseUrl || '').includes('api.mosi.cn') && MOSS_KEY) {
+          c.apiKey = MOSS_KEY;
+          changed = true;
+        } else if ((c.baseUrl || '').includes('moyuhut.top') && MOYUHUT_KEY) {
+          c.apiKey = MOYUHUT_KEY;
+          changed = true;
+        }
+      }
+    }
+
+    // 迁移 4：把内置配置排到前面（保持各自相对顺序），用户自建的排后面
+    const builtinOrder = new Map(defaults.configs.map((d, i) => [sig(d), i]));
+    const head = [];
+    const tail = [];
+    for (const c of st.configs) {
+      if (builtinOrder.has(sig(c))) head.push(c);
+      else tail.push(c);
+    }
+    head.sort((a, b) => builtinOrder.get(sig(a)) - builtinOrder.get(sig(b)));
+    const reordered = [...head, ...tail];
+    if (reordered.some((c, i) => c !== st.configs[i])) {
+      st.configs = reordered;
+      changed = true;
+    }
+
+    if (changed) await writeJson(CONFIG_FILE, st);
+  }
+
+  // activeId 必须指向一个「可对话」的配置，否则回退到第一个可用的
+  const canChat = (c) => c && c.usable !== false && c.protocol !== 'realtime';
+  const cur = st.configs.find((c) => c.id === st.activeId);
+  if (!canChat(cur)) {
+    const fallback = st.configs.find(canChat) || st.configs[0];
+    if (fallback && fallback.id !== st.activeId) {
+      st.activeId = fallback.id;
+      await writeJson(CONFIG_FILE, st);
+    }
+  }
+  return st;
+}
+
+const saveConfigs = (st) => writeJson(CONFIG_FILE, st);
+
+// ───────────────────────── 并发信号量 ─────────────────────────
+const queues = new Map();
+
+function acquire(configId, limit) {
+  const cap = Math.max(1, Number(limit) || 1);
+  let q = queues.get(configId);
+  if (!q) {
+    q = { running: 0, waiters: [] };
+    queues.set(configId, q);
+  }
+  if (q.running < cap) {
+    q.running++;
+    return Promise.resolve(() => release(q));
+  }
+  return new Promise((resolve) => {
+    q.waiters.push(() => resolve(() => release(q)));
+  });
+}
+
+function release(q) {
+  q.running = Math.max(0, q.running - 1);
+  const next = q.waiters.shift();
+  if (next) next();
+  else q.running = q.running;
+}
+
+// ───────────────────────── SSE 解析 ─────────────────────────
+async function* sseEvents(stream) {
+  const decoder = new TextDecoder('utf-8');
+  let buf = '';
+  let eventName = null;
+  let dataLines = [];
+
+  const flush = () => {
+    if (dataLines.length === 0) {
+      eventName = null;
+      return null;
+    }
+    const evt = { event: eventName, data: dataLines.join('\n') };
+    eventName = null;
+    dataLines = [];
+    return evt;
+  };
+
+  const stream2 = stream;
+  for await (const chunk of stream2) {
+    buf += decoder.decode(chunk, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf('\n')) >= 0) {
+      const raw = buf.slice(0, idx);
+      buf = buf.slice(idx + 1);
+      const line = raw.replace(/\r$/, '');
+      if (line === '') {
+        const evt = flush();
+        if (evt) yield evt;
+        continue;
+      }
+      if (line.startsWith(':')) continue;
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).replace(/^ /, ''));
+      }
+    }
+  }
+  buf += decoder.decode();
+  if (buf.trim()) {
+    const line = buf.replace(/\r$/, '');
+    if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''));
+  }
+  const evt = flush();
+  if (evt) yield evt;
+}
+
+// 统一拼接上游 URL：baseUrl 可以带或不带 /v1，都能正确工作
+function apiUrl(baseUrl, endpoint) {
+  let base = String(baseUrl || '').trim().replace(/\/+$/, '');
+  // 去掉用户可能误填的完整端点路径
+  base = base.replace(/\/chat\/completions$|\/responses$|\/messages$|\/models$/i, '');
+  // 若末尾已是 /v1（或 /v1beta 之类），不再重复追加
+  if (!/\/v\d+[a-z0-9]*$/i.test(base)) base += '/v1';
+  return base + endpoint;
+}
+
+// ───────────────────────── 上游调用 ─────────────────────────
+function buildOpenAIMessages(systemPrompt, history) {
+  const out = [];
+  if (systemPrompt && systemPrompt.trim()) {
+    out.push({ role: 'system', content: systemPrompt.trim() });
+  }
+  for (const m of history) {
+    if (m.role === 'system') continue;
+    if (m.error) continue; // 失败的消息不进上下文
+    if (m.role === 'user' && Array.isArray(m.images) && m.images.length) {
+      const parts = [];
+      if (m.content && m.content.trim()) parts.push({ type: 'text', text: m.content });
+      for (const img of m.images) {
+        if (typeof img === 'string' && img) parts.push({ type: 'image_url', image_url: { url: img } });
+      }
+      if (parts.length === 0) continue;
+      out.push({ role: 'user', content: parts });
+    } else {
+      const c = m.content == null ? '' : String(m.content);
+      // 空白的助手消息会被部分模型拒绝，跳过
+      if (!c.trim() && m.role === 'assistant') continue;
+      out.push({ role: m.role, content: c });
+    }
+  }
+  return out;
+}
+
+async function callOpenAIChat(cfg, history, signal, handlers) {
+  const url = apiUrl(cfg.baseUrl, '/chat/completions');
+  const streamMode = cfg.streamMode || 'auto';
+
+  // 某些模型（如 moss-vl-1.0）不支持流式，自动回退到非流式
+  if (streamMode === 'nonstream') {
+    return callOpenAIChatNonStream(url, cfg, history, signal, handlers);
+  }
+
+  const body = {
+    model: cfg.model,
+    messages: buildOpenAIMessages(cfg.systemPrompt, history),
+    stream: true,
+    ...statslib.buildParams(cfg),
+  };
+
+  if (Array.isArray(cfg.tools) && cfg.tools.length) {
+    body.tools = cfg.tools;
+    if (cfg.toolChoice) body.tool_choice = cfg.toolChoice;
+  }
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + cfg.apiKey,
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => '');
+    // 上游明确拒绝流式 → 自动回退
+    if (streamMode === 'auto' && /stream must be false|streaming (is )?not (supported|allowed)/i.test(text)) {
+      return callOpenAIChatNonStream(url, cfg, history, signal, handlers);
+    }
+    throw new Error(`上游 HTTP ${res.status}: ${text.slice(0, 600)}`);
+  }
+
+  for await (const evt of sseEvents(res.body)) {
+    if (evt.data === '[DONE]') break;
+    let j;
+    try {
+      j = JSON.parse(evt.data);
+    } catch {
+      continue;
+    }
+    if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+    if (j.usage) handlers.onUsage(j.usage);
+    const choice = j.choices && j.choices[0];
+    if (!choice) continue;
+    const d = choice.delta || {};
+    if (d.reasoning_content) handlers.onReasoning(d.reasoning_content);
+    if (typeof d.content === 'string' && d.content) handlers.onDelta(d.content);
+    if (Array.isArray(d.tool_calls) && d.tool_calls.length) {
+      handlers.onToolCalls(d.tool_calls);
+    }
+    if (choice.finish_reason) handlers.onFinish?.(choice.finish_reason);
+  }
+}
+
+async function callOpenAIChatNonStream(url, cfg, history, signal, handlers) {
+  const body = {
+    model: cfg.model,
+    messages: buildOpenAIMessages(cfg.systemPrompt, history),
+    stream: false,
+    ...statslib.buildParams(cfg),
+  };
+  if (Array.isArray(cfg.tools) && cfg.tools.length) {
+    body.tools = cfg.tools;
+    if (cfg.toolChoice) body.tool_choice = cfg.toolChoice;
+  }
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey },
+    body: JSON.stringify(body),
+    signal,
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`上游 HTTP ${res.status}: ${text.slice(0, 600)}`);
+
+  let j;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    throw new Error('上游返回非 JSON: ' + text.slice(0, 400));
+  }
+  if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+  const msg = j.choices?.[0]?.message || {};
+  if (msg.reasoning_content) handlers.onReasoning(msg.reasoning_content);
+  if (typeof msg.content === 'string' && msg.content) handlers.onDelta(msg.content);
+  if (Array.isArray(msg.tool_calls) && msg.tool_calls.length) handlers.onToolCalls(msg.tool_calls);
+  if (j.usage) handlers.onUsage(j.usage);
+}
+
+async function callResponses(cfg, history, signal, handlers) {
+  const url = apiUrl(cfg.baseUrl, '/responses');
+  const input = [];
+  for (const m of history) {
+    if (m.role === 'system') continue;
+    if (m.error) continue;
+    if (m.role === 'user' && Array.isArray(m.images) && m.images.length) {
+      const c = [];
+      if (m.content && m.content.trim()) c.push({ type: 'input_text', text: m.content });
+      for (const img of m.images) if (img) c.push({ type: 'input_image', image_url: img });
+      if (c.length === 0) continue;
+      input.push({ role: 'user', content: c });
+    } else {
+      const c = m.content == null ? '' : String(m.content);
+      if (!c.trim() && m.role === 'assistant') continue;
+      input.push({ role: m.role, content: c });
+    }
+  }
+  const body = { model: cfg.model, input, stream: true };
+  if (cfg.maxTokens) body.max_output_tokens = Number(cfg.maxTokens);
+  if (cfg.systemPrompt && cfg.systemPrompt.trim()) body.instructions = cfg.systemPrompt.trim();
+  if (cfg.temperature != null) body.temperature = Number(cfg.temperature);
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`上游 HTTP ${res.status}: ${text.slice(0, 600)}`);
+  }
+
+  for await (const evt of sseEvents(res.body)) {
+    let j;
+    try {
+      j = JSON.parse(evt.data);
+    } catch {
+      continue;
+    }
+    const t = j.type || evt.event;
+    if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+    if (t === 'response.output_text.delta' && typeof j.delta === 'string') handlers.onDelta(j.delta);
+    else if (t === 'response.reasoning_summary_text.delta' && typeof j.delta === 'string') handlers.onReasoning(j.delta);
+    else if (t === 'response.completed' && j.response?.usage) handlers.onUsage(j.response.usage);
+  }
+}
+
+async function callAnthropic(cfg, history, signal, handlers) {
+  const url = apiUrl(cfg.baseUrl, '/messages');
+  const messages = [];
+  for (const m of history) {
+    if (m.role === 'system') continue;
+    if (m.error) continue;
+    if (m.role === 'user' && Array.isArray(m.images) && m.images.length) {
+      const c = [];
+      for (const img of m.images) {
+        const mm = /^data:([^;]+);base64,(.*)$/.exec(img);
+        if (mm) c.push({ type: 'image', source: { type: 'base64', media_type: mm[1], data: mm[2] } });
+        else c.push({ type: 'image', source: { type: 'url', url: img } });
+      }
+      if (m.content && m.content.trim()) c.push({ type: 'text', text: m.content });
+      if (c.length === 0) continue;
+      messages.push({ role: 'user', content: c });
+    } else {
+      const cc = m.content == null ? '' : String(m.content);
+      if (!cc.trim() && m.role === 'assistant') continue;
+      messages.push({ role: m.role, content: cc });
+    }
+  }
+  const params = statslib.buildParams(cfg);
+  const body = {
+    model: cfg.model,
+    messages,
+    max_tokens: params.max_tokens || Number(cfg.maxTokens || 4096),
+    stream: true,
+  };
+  if (cfg.systemPrompt && cfg.systemPrompt.trim()) body.system = cfg.systemPrompt.trim();
+  if (params.temperature != null) body.temperature = params.temperature;
+  if (params.top_p != null) body.top_p = params.top_p;
+  if (params.top_k != null) body.top_k = params.top_k;
+  if (params.thinking) body.thinking = params.thinking;
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': cfg.apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`上游 HTTP ${res.status}: ${text.slice(0, 600)}`);
+  }
+
+  for await (const evt of sseEvents(res.body)) {
+    let j;
+    try {
+      j = JSON.parse(evt.data);
+    } catch {
+      continue;
+    }
+    if (j.type === 'error') throw new Error(j.error?.message || 'anthropic error');
+    if (j.type === 'content_block_delta') {
+      const d = j.delta || {};
+      if (d.type === 'text_delta' && d.text) handlers.onDelta(d.text);
+      else if (d.type === 'thinking_delta' && d.thinking) handlers.onReasoning(d.thinking);
+    }
+    if (j.type === 'message_delta' && j.usage) handlers.onUsage(j.usage);
+  }
+}
+
+const PROTOCOLS = {
+  'openai-chat': callOpenAIChat,
+  'openai-responses': callResponses,
+  'anthropic-messages': callAnthropic,
+};
+
+/**
+ * 直接以完整 messages 数组调用 OpenAI 兼容接口（用于工具结果回传）。
+ * tool_calls 在流式中会分片返回，需要按 index 聚合。
+ */
+async function callWithRawMessages(cfg, messages, signal, handlers) {
+  const url = apiUrl(cfg.baseUrl, '/chat/completions');
+  const params = statslib.buildParams(cfg);
+  const body = { model: cfg.model, messages, stream: true, ...params };
+  if (Array.isArray(cfg.tools) && cfg.tools.length) {
+    body.tools = cfg.tools;
+    body.tool_choice = cfg.toolChoice || 'auto';
+  }
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`上游 HTTP ${res.status}: ${text.slice(0, 600)}`);
+  }
+
+  const acc = new Map(); // index → {id, name, args}
+
+  for await (const evt of sseEvents(res.body)) {
+    if (evt.data === '[DONE]') break;
+    let j;
+    try {
+      j = JSON.parse(evt.data);
+    } catch {
+      continue;
+    }
+    if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+    if (j.usage) handlers.onUsage(j.usage);
+    const ch = j.choices && j.choices[0];
+    if (!ch) continue;
+    const d = ch.delta || {};
+    if (d.reasoning_content) handlers.onReasoning(d.reasoning_content);
+    if (typeof d.content === 'string' && d.content) handlers.onDelta(d.content);
+    if (Array.isArray(d.tool_calls)) {
+      for (const tc of d.tool_calls) {
+        const idx = tc.index ?? 0;
+        const cur = acc.get(idx) || { id: '', type: 'function', function: { name: '', arguments: '' } };
+        if (tc.id) cur.id = tc.id;
+        if (tc.function?.name) cur.function.name += tc.function.name;
+        if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+        acc.set(idx, cur);
+      }
+    }
+  }
+
+  if (acc.size) {
+    const calls = [...acc.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+    handlers.onToolCalls(calls);
+  }
+}
+
+// ───────────────────────── 会话存储 ─────────────────────────
+const chatFile = (id) => path.join(CHAT_DIR, `${id}.json`);
+const TRASH_DIR = path.join(DATA_DIR, 'trash');
+const trashFile = (id) => path.join(TRASH_DIR, `${id}.json`);
+
+async function listChats() {
+  await fsp.mkdir(CHAT_DIR, { recursive: true });
+  const files = (await fsp.readdir(CHAT_DIR)).filter((f) => f.endsWith('.json'));
+  const out = [];
+  for (const f of files) {
+    const c = await readJson(path.join(CHAT_DIR, f), null);
+    if (!c) continue;
+    // 未读标记：最后一条是助手消息且用户还没查看
+    const msgs = c.messages || [];
+    const last = msgs[msgs.length - 1];
+    out.push({
+      id: c.id,
+      title: c.title,
+      updatedAt: c.updatedAt,
+      createdAt: c.createdAt,
+      count: msgs.length,
+      configId: c.configId,
+      model: [...msgs].reverse().find((m) => m.role === 'assistant' && m.model)?.model || '',
+      pinned: !!c.pinned,
+      unread: !!c.unread && last?.role === 'assistant',
+    });
+  }
+  out.sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    return String(b.updatedAt).localeCompare(String(a.updatedAt));
+  });
+  return out;
+}
+
+/** 移入回收站（软删除） */
+async function trashChat(id) {
+  const src = chatFile(id);
+  const c = await readJson(src, null);
+  if (!c) return null;
+  await fsp.mkdir(TRASH_DIR, { recursive: true });
+  c.deletedAt = new Date().toISOString();
+  await writeJson(trashFile(id), c);
+  await fsp.rm(src, { force: true });
+  return c;
+}
+
+async function listTrash() {
+  await fsp.mkdir(TRASH_DIR, { recursive: true });
+  const files = (await fsp.readdir(TRASH_DIR)).filter((f) => f.endsWith('.json'));
+  const out = [];
+  for (const f of files) {
+    const c = await readJson(path.join(TRASH_DIR, f), null);
+    if (!c) continue;
+    out.push({
+      id: c.id,
+      title: c.title,
+      deletedAt: c.deletedAt,
+      count: (c.messages || []).length,
+      preview: (c.messages || []).find((m) => m.role === 'user')?.content?.slice(0, 60) || '',
+    });
+  }
+  out.sort((a, b) => String(b.deletedAt).localeCompare(String(a.deletedAt)));
+  return out;
+}
+
+async function restoreChat(id) {
+  const c = await readJson(trashFile(id), null);
+  if (!c) return null;
+  delete c.deletedAt;
+  await writeJson(chatFile(id), c);
+  await fsp.rm(trashFile(id), { force: true });
+  return c;
+}
+
+// ───────────────────────── HTTP 工具 ─────────────────────────
+function sendJson(res, code, obj) {
+  const buf = Buffer.from(JSON.stringify(obj), 'utf8');
+  res.writeHead(code, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-store',
+  });
+  res.end(buf);
+}
+
+function readBody(req, limit = 32 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new Error('请求体过大'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch (e) {
+        reject(new Error('JSON 解析失败: ' + e.message));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+async function serveStatic(req, res, pathname) {
+  let rel = pathname === '/' ? '/index.html' : pathname;
+  rel = decodeURIComponent(rel);
+  const clean = '/' + path.normalize(rel).replace(/^([/\\])+/, '').replace(/\\/g, '/');
+  const mime = MIME[path.extname(clean).toLowerCase()] || 'application/octet-stream';
+
+  const send = (buf) => {
+    // 用内容哈希做 ETag，配合 no-cache 实现「每次校验、未变则 304」
+    const etag = '"' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16) + '"';
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+      return res.end();
+    }
+    res.writeHead(200, {
+      'Content-Type': mime,
+      'Content-Length': buf.length,
+      'Cache-Control': 'no-cache, must-revalidate',
+      ETag: etag,
+    });
+    res.end(buf);
+  };
+
+  // 1) 打包模式：assets.js 的 import 已把文件嵌入 exe
+  if (EMBEDDED_MODE) {
+    const asset = ASSET_GET(clean);
+    if (asset) {
+      try {
+        if (asset instanceof Blob) return send(Buffer.from(await asset.arrayBuffer()));
+        if (typeof asset === 'string') return send(await fsp.readFile(asset));
+      } catch {
+        /* 落到下面的 fs 分支 */
+      }
+    }
+  }
+
+  // 2) 源码模式：从 public/ 读取
+  const file = path.join(PUBLIC_DIR, clean.replace(/^\/+/, ''));
+  if (!file.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403).end('forbidden');
+    return;
+  }
+  try {
+    const st = await fsp.stat(file);
+    if (!st.isFile()) throw new Error('not file');
+    send(await fsp.readFile(file));
+  } catch {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('404 Not Found');
+  }
+}
+
+// ───────────────────────── 路由 ─────────────────────────
+async function handleApi(req, res, url) {
+  const p = url.pathname;
+  const method = req.method;
+
+  // 配置列表
+  if (p === '/api/configs' && method === 'GET') {
+    const st = await loadConfigs();
+    return sendJson(res, 200, st);
+  }
+
+  // 新建配置
+  if (p === '/api/configs' && method === 'POST') {
+    const body = await readBody(req);
+    const st = await loadConfigs();
+    const cfg = {
+      id: uid('cfg_'),
+      name: '未命名配置',
+      baseUrl: 'https://api.mosi.cn',
+      apiKey: '',
+      model: '',
+      protocol: 'openai-chat',
+      maxTokens: 8192,
+      temperature: null,
+      topP: null,
+      concurrency: 3,
+      timeoutMs: 180000,
+      systemPrompt: '',
+      usable: true,
+      note: '',
+      createdAt: new Date().toISOString(),
+      ...body,
+    };
+    delete cfg.id;
+    cfg.id = uid('cfg_');
+    st.configs.push(cfg);
+    await saveConfigs(st);
+    return sendJson(res, 200, { ok: true, config: cfg, state: st });
+  }
+
+  // 更新 / 删除 / 激活
+  // ───────── 配置导入 / 导出（必须放在 /api/configs/:id 正则之前）─────────
+  if (p === '/api/configs/export' && method === 'GET') {
+    const st = await loadConfigs();
+    const includeKeys = url.searchParams.get('keys') === '1';
+    const out = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      configs: st.configs.map((c) => {
+        const copy = { ...c };
+        if (!includeKeys) {
+          copy.apiKey = copy.apiKey ? '__KEEP__' : '';
+        }
+        delete copy.id;
+        delete copy.createdAt;
+        return copy;
+      }),
+    };
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="moss-chat-configs-${Date.now()}.json"`,
+    });
+    return res.end(JSON.stringify(out, null, 2));
+  }
+
+  if (p === '/api/configs/import' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const payload = body.data || body;
+      const incoming = Array.isArray(payload) ? payload : payload.configs;
+      if (!Array.isArray(incoming) || !incoming.length) throw new Error('没有可导入的配置');
+
+      const st = await loadConfigs();
+      const existing = new Set(st.configs.map((c) => `${(c.baseUrl || '').replace(/\/+$/, '')}|${c.model}`));
+      const byName = new Map(st.configs.map((c) => [c.name, c]));
+      let added = 0;
+      let merged = 0;
+
+      for (const raw of incoming) {
+        const c = { ...raw };
+        delete c.id;
+        delete c.createdAt;
+        const key = `${(c.baseUrl || '').replace(/\/+$/, '')}|${c.model}`;
+
+        if (c.apiKey === '__KEEP__' || !c.apiKey) {
+          // 保留已有的 key 或按主机补默认 key
+          const same = byName.get(c.name);
+          if (same?.apiKey) c.apiKey = same.apiKey;
+          else if ((c.baseUrl || '').includes('api.mosi.cn')) c.apiKey = MOSS_KEY;
+          else if ((c.baseUrl || '').includes('moyuhut.top')) c.apiKey = MOYUHUT_KEY;
+          else c.apiKey = '';
+        }
+
+        if (existing.has(key)) {
+          // 同名同源 → 覆盖
+          const idx = st.configs.findIndex((x) => `${(x.baseUrl || '').replace(/\/+$/, '')}|${x.model}` === key);
+          if (idx >= 0) {
+            st.configs[idx] = { ...st.configs[idx], ...c, id: st.configs[idx].id };
+            merged++;
+            continue;
+          }
+        }
+        st.configs.push({
+          id: uid('cfg_'),
+          name: c.name || '导入的配置',
+          baseUrl: c.baseUrl || 'https://api.mosi.cn',
+          apiKey: c.apiKey || '',
+          model: c.model || '',
+          protocol: c.protocol || 'openai-chat',
+          maxTokens: c.maxTokens ?? 8192,
+          temperature: c.temperature ?? null,
+          topP: c.topP ?? null,
+          topK: c.topK ?? null,
+          streamMode: c.streamMode || 'auto',
+          concurrency: c.concurrency ?? 3,
+          timeoutMs: c.timeoutMs ?? 180000,
+          systemPrompt: c.systemPrompt || '',
+          contextBudget: c.contextBudget ?? 24000,
+          reasoningEffort: c.reasoningEffort || 'default',
+          features: c.features || {},
+          note: c.note || '',
+          usable: c.usable !== false,
+          createdAt: new Date().toISOString(),
+        });
+        existing.add(key);
+        added++;
+      }
+
+      await saveConfigs(st);
+      return sendJson(res, 200, { ok: true, added, merged, total: st.configs.length, state: st });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: e.message });
+    }
+  }
+
+  const mCfg = /^\/api\/configs\/([A-Za-z0-9_]+)(\/activate|\/test)?$/.exec(p);
+  if (mCfg) {
+    const id = mCfg[1];
+    const action = mCfg[2];
+    const st = await loadConfigs();
+    const idx = st.configs.findIndex((c) => c.id === id);
+    if (idx < 0) return sendJson(res, 404, { ok: false, error: '配置不存在' });
+
+    if (action === '/activate' && method === 'POST') {
+      st.activeId = id;
+      await saveConfigs(st);
+      return sendJson(res, 200, { ok: true, state: st });
+    }
+
+    if (action === '/test' && method === 'POST') {
+      const cfg = st.configs[idx];
+      const started = Date.now();
+      try {
+        const url2 = apiUrl(cfg.baseUrl, '/models');
+        const r = await fetch(url2, {
+          headers: { Authorization: 'Bearer ' + cfg.apiKey },
+          signal: AbortSignal.timeout(Math.min(Number(cfg.timeoutMs) || 30000, 30000)),
+        });
+        const text = await r.text();
+        let models = [];
+        try {
+          const j = JSON.parse(text);
+          models = (j.data || []).map((x) => x.id);
+        } catch {
+          /* ignore */
+        }
+        return sendJson(res, 200, {
+          ok: r.ok,
+          status: r.status,
+          ms: Date.now() - started,
+          models,
+          raw: r.ok ? undefined : text.slice(0, 400),
+        });
+      } catch (e) {
+        return sendJson(res, 200, { ok: false, error: e.message, ms: Date.now() - started });
+      }
+    }
+
+    if (method === 'PUT') {
+      const body = await readBody(req);
+      const keepId = st.configs[idx].id;
+      st.configs[idx] = { ...st.configs[idx], ...body, id: keepId };
+      await saveConfigs(st);
+      return sendJson(res, 200, { ok: true, config: st.configs[idx], state: st });
+    }
+
+    if (method === 'DELETE') {
+      st.configs.splice(idx, 1);
+      if (st.activeId === id) st.activeId = st.configs[0]?.id || null;
+      await saveConfigs(st);
+      return sendJson(res, 200, { ok: true, state: st });
+    }
+  }
+
+  // 会话列表
+  if (p === '/api/chats' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, chats: await listChats() });
+  }
+
+  if (p === '/api/chats' && method === 'POST') {
+    const st = await loadConfigs();
+    const now = new Date().toISOString();
+    const chat = {
+      id: uid('chat_'),
+      title: '新对话',
+      configId: st.activeId,
+      messages: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    await writeJson(chatFile(chat.id), chat);
+    return sendJson(res, 200, { ok: true, chat });
+  }
+
+  const mChat = /^\/api\/chats\/([A-Za-z0-9_]+)$/.exec(p);
+  if (mChat) {
+    const id = mChat[1];
+    if (method === 'GET') {
+      const c = await readJson(chatFile(id), null);
+      if (!c) return sendJson(res, 404, { ok: false, error: '会话不存在' });
+      return sendJson(res, 200, { ok: true, chat: c });
+    }
+    if (method === 'PATCH') {
+      const body = await readBody(req);
+      const c = await readJson(chatFile(id), null);
+      if (!c) return sendJson(res, 404, { ok: false, error: '会话不存在' });
+      if (typeof body.title === 'string') c.title = body.title.slice(0, 120);
+      if (typeof body.configId === 'string') c.configId = body.configId;
+      if (typeof body.pinned === 'boolean') c.pinned = body.pinned;
+      if (body.markRead === true) c.unread = false;
+      c.updatedAt = new Date().toISOString();
+      await writeJson(chatFile(id), c);
+      return sendJson(res, 200, { ok: true, chat: c });
+    }
+    if (method === 'DELETE') {
+      // 软删除：移入回收站
+      const hard = url.searchParams.get('hard') === '1';
+      if (hard) {
+        await fsp.rm(chatFile(id), { force: true });
+        await fsp.rm(trashFile(id), { force: true });
+        return sendJson(res, 200, { ok: true, hard: true });
+      }
+      const moved = await trashChat(id);
+      return sendJson(res, 200, { ok: !!moved, trashed: !!moved });
+    }
+  }
+
+  // ───────── 回收站 ─────────
+  if (p === '/api/trash' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, items: await listTrash() });
+  }
+  if (p === '/api/trash/clear' && method === 'POST') {
+    await fsp.mkdir(TRASH_DIR, { recursive: true });
+    const files = (await fsp.readdir(TRASH_DIR)).filter((f) => f.endsWith('.json'));
+    for (const f of files) await fsp.rm(path.join(TRASH_DIR, f), { force: true });
+    return sendJson(res, 200, { ok: true, cleared: files.length });
+  }
+  const mTrash = /^\/api\/trash\/([A-Za-z0-9_]+)(\/restore)?$/.exec(p);
+  if (mTrash) {
+    const id = mTrash[1];
+    if (mTrash[2] === '/restore' && method === 'POST') {
+      const c = await restoreChat(id);
+      if (!c) return sendJson(res, 404, { ok: false, error: '回收站中没有该会话' });
+      return sendJson(res, 200, { ok: true, chat: c });
+    }
+    if (method === 'DELETE') {
+      await fsp.rm(trashFile(id), { force: true });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (method === 'GET') {
+      const c = await readJson(trashFile(id), null);
+      if (!c) return sendJson(res, 404, { ok: false, error: '不存在' });
+      return sendJson(res, 200, { ok: true, chat: c });
+    }
+  }
+
+  // ───────── 任务轨迹 ─────────
+  const mTask = /^\/api\/chats\/([A-Za-z0-9_]+)\/tasks$/.exec(p);
+  if (mTask && method === 'GET') {
+    const tasks = await require('./lib/tasks').listTasks(mTask[1]);
+    return sendJson(res, 200, { ok: true, tasks });
+  }
+
+  // ───────── 产出文件操作 ─────────
+  if (p === '/api/file/open' && method === 'POST') {
+    const body = await readBody(req);
+    const { resolveSafe } = require('./lib/tools');
+    let abs;
+    try {
+      abs = resolveSafe(body.path);
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: e.message });
+    }
+    try {
+      const st = await fsp.stat(abs);
+      if (!st.isFile() && !st.isDirectory()) throw new Error('不是文件或目录');
+    } catch (e) {
+      return sendJson(res, 404, { ok: false, error: '文件不存在: ' + e.message });
+    }
+    const { exec } = require('child_process');
+    const mode = body.mode === 'reveal' ? 'reveal' : 'open';
+    const cmd =
+      process.platform === 'win32'
+        ? mode === 'reveal'
+          ? `explorer /select,"${abs}"`
+          : `cmd /c start "" "${abs}"`
+        : process.platform === 'darwin'
+          ? mode === 'reveal'
+            ? `open -R "${abs}"`
+            : `open "${abs}"`
+          : mode === 'reveal'
+            ? `xdg-open "${path.dirname(abs)}"`
+            : `xdg-open "${abs}"`;
+    exec(cmd, () => {});
+    return sendJson(res, 200, { ok: true, path: abs, mode });
+  }
+
+  if (p === '/api/file/read' && method === 'POST') {
+    const body = await readBody(req);
+    const { resolveSafe } = require('./lib/tools');
+    try {
+      const abs = resolveSafe(body.path);
+      const st = await fsp.stat(abs);
+      const max = Math.min(Number(body.maxBytes) || 200000, 2 * 1024 * 1024);
+      const buf = await fsp.readFile(abs);
+      const isText = !/[\u0000-\u0008\u000e-\u001f]/.test(buf.slice(0, 4000).toString('utf8'));
+      return sendJson(res, 200, {
+        ok: true,
+        path: body.path,
+        size: st.size,
+        truncated: buf.length > max,
+        isText,
+        content: buf.slice(0, max).toString('utf8'),
+        base64: isText ? undefined : buf.slice(0, max).toString('base64'),
+      });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: e.message });
+    }
+  }
+
+  // 删除最后一条助手消息（重试用）
+  if (p === '/api/chat/retry' && method === 'POST') {
+    const body = await readBody(req);
+    const c = await readJson(chatFile(body.chatId), null);
+    if (!c) return sendJson(res, 404, { ok: false, error: '会话不存在' });
+    while (c.messages.length && c.messages[c.messages.length - 1].role === 'assistant') c.messages.pop();
+    c.updatedAt = new Date().toISOString();
+    await writeJson(chatFile(body.chatId), c);
+    return sendJson(res, 200, { ok: true, chat: c });
+  }
+
+  // 上游模型列表
+  if (p === '/api/upstream-models' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const r = await fetch(apiUrl(body.baseUrl, '/models'), {
+        headers: { Authorization: 'Bearer ' + body.apiKey },
+        signal: AbortSignal.timeout(20000),
+      });
+      const j = await r.json().catch(() => ({}));
+      return sendJson(res, 200, {
+        ok: r.ok,
+        status: r.status,
+        models: (j.data || []).map((x) => x.id),
+      });
+    } catch (e) {
+      return sendJson(res, 200, { ok: false, error: e.message });
+    }
+  }
+
+  // 核心：对话（SSE 流式）
+  if (p === '/api/chat' && method === 'POST') {
+    return handleChatStream(req, res);
+  }
+
+  // ═════════ Agent Harness 运行（SSE）═════════
+async function handleHarnessRun(req, res) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch (e) {
+    return sendJson(res, 400, { ok: false, error: e.message });
+  }
+
+  const st = await loadConfigs();
+  const cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
+  if (!cfg) return sendJson(res, 400, { ok: false, error: '没有可用配置' });
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  const emit = (o) => {
+    if (!res.writableEnded) res.write(`data: ${JSON.stringify(o)}\n\n`);
+  };
+
+  const perms = await toolslib.loadPerms();
+  const tools = body.tools === false ? [] : TOOL_REG.schemas(perms);
+
+  const controller = new AbortController();
+  req.on('close', () => controller.abort());
+
+  try {
+    const state = await AGENT.run({
+      prompt: body.prompt || '',
+      tools,
+      model: cfg.model,
+      modelCfg: cfg,
+      systemPrompt: body.systemPrompt || cfg.systemPrompt || '',
+      maxSteps: Number(body.maxSteps) || 12,
+      signal: controller.signal,
+      onEvent: (ev) => emit(ev),
+    });
+
+    emit({ type: 'result', ok: state.status === 'done', status: state.status, finalText: state.finalText, steps: state.steps, durationMs: state.durationMs });
+  } catch (e) {
+    emit({ type: 'error', error: e.message });
+  }
+  if (!res.writableEnded) res.end();
+}
+
+// ═════════ Agent Harness API ═════════
+  // 工具清单
+  if (p === '/api/harness/tools' && method === 'GET') {
+    const perms = await toolslib.loadPerms();
+    return sendJson(res, 200, {
+      ok: true,
+      tools: TOOL_REG.schemas(perms),
+      all: TOOL_REG.list().map((t) => ({
+        name: t.name,
+        group: t.group,
+        desc: t.desc,
+        danger: t.danger,
+        source: t.source,
+        enabled: t.enabled,
+        version: t.version,
+      })),
+      stats: TOOL_REG.stats(),
+      workspace: WORKSPACE,
+    });
+  }
+
+  // 注册自定义工具（插件）
+  if (p === '/api/harness/tools' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const t = TOOL_REG.register(
+        {
+          name: body.name,
+          group: body.group || 'plugin',
+          desc: body.desc || '',
+          args: body.args || {},
+          danger: body.danger || 'safe',
+          schema: body.schema || null,
+          perm: () => body.enabled !== false,
+          async run(args, ctx) {
+            // 插件通过 HTTP 回调执行
+            if (!body.endpoint) throw new Error('插件必须提供 endpoint');
+            const r = await fetch(body.endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(body.headers || {}),
+              },
+              body: JSON.stringify({ args, context: { tool: body.name, workspace: WORKSPACE } }),
+              signal: AbortSignal.timeout(Number(body.timeoutMs) || 30000),
+            });
+            const text = await r.text();
+            if (!r.ok) throw new Error(`插件返回 ${r.status}: ${text.slice(0, 300)}`);
+            try {
+              return JSON.parse(text);
+            } catch {
+              return { raw: text };
+            }
+          },
+        },
+        { source: 'plugin', overwrite: !!body.overwrite }
+      );
+      return sendJson(res, 200, { ok: true, tool: { name: t.name, group: t.group, danger: t.danger } });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: e.message });
+    }
+  }
+
+  // 卸载插件工具
+  const mTool = /^\/api\/harness\/tools\/([A-Za-z0-9_.-]+)$/.exec(p);
+  if (mTool && method === 'DELETE') {
+    const ok = TOOL_REG.unregister(mTool[1]);
+    return sendJson(res, ok ? 200 : 404, { ok });
+  }
+
+  // 钩子管理
+  if (p === '/api/harness/hooks' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, hooks: HOOKS.list(), log: HOOKS.tail(50) });
+  }
+  if (p === '/api/harness/hooks' && method === 'POST') {
+    const body = await readBody(req);
+    if (!body.point || typeof body.script !== 'string') {
+      return sendJson(res, 400, { ok: false, error: '需要 point 和 script' });
+    }
+    try {
+      // 钩子脚本以 Function 形式运行（沙箱内，非可信环境慎用）
+      const fn = new Function('payload', 'ctx', `return (async()=>{${body.script}})()`);
+      const id = HOOKS.on(body.point, fn, { name: body.name, priority: body.priority });
+      return sendJson(res, 200, { ok: true, id });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: '脚本语法错误: ' + e.message });
+    }
+  }
+  const mHook = /^\/api\/harness\/hooks\/([A-Za-z0-9_]+)$/.exec(p);
+  if (mHook && method === 'DELETE') {
+    return sendJson(res, 200, { ok: HOOKS.off(mHook[1]) });
+  }
+  if (p === '/api/harness/hooks/clear' && method === 'POST') {
+    HOOKS.clear();
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // 审批规则
+  if (p === '/api/harness/approval' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, rules: APPROVAL.load(), pending: APPROVAL.listPending() });
+  }
+  if (p === '/api/harness/approval' && method === 'PUT') {
+    const body = await readBody(req);
+    const rules = APPROVAL.save(Array.isArray(body.rules) ? body.rules : body);
+    return sendJson(res, 200, { ok: true, rules });
+  }
+  if (p === '/api/harness/approval/reset' && method === 'POST') {
+    return sendJson(res, 200, { ok: true, rules: APPROVAL.reset() });
+  }
+  if (p === '/api/harness/approval/pending' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, pending: APPROVAL.listPending() });
+  }
+  if (p === '/api/harness/approval/resolve' && method === 'POST') {
+    const body = await readBody(req);
+    const r = APPROVAL.resolve(body.id, body.approved, body.reason);
+    return sendJson(res, r.ok ? 200 : 404, r);
+  }
+
+  // ── Agent 运行（SSE 流式事件）──
+  if (p === '/api/harness/run' && method === 'POST') {
+    return handleHarnessRun(req, res);
+  }
+
+  // ── 规划器 ──
+  if (p === '/api/harness/plan' && method === 'POST') {
+    const body = await readBody(req);
+    const st = await loadConfigs();
+    const cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
+    if (!cfg) return sendJson(res, 400, { ok: false, error: '没有可用配置' });
+    try {
+      const plan = await AGENT.plan({ prompt: body.prompt, model: cfg.model, modelCfg: cfg, signal: null });
+      return sendJson(res, 200, { ok: true, ...plan });
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: e.message });
+    }
+  }
+
+  // ── 子代理 ──
+  if (p === '/api/harness/subagent' && method === 'POST') {
+    const body = await readBody(req);
+    const st = await loadConfigs();
+    const cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
+    if (!cfg) return sendJson(res, 400, { ok: false, error: '没有可用配置' });
+    try {
+      const perms = await toolslib.loadPerms();
+      const tools = body.tools === false ? [] : TOOL_REG.schemas(perms);
+      const result = await AGENT.spawnSubagent({
+        task: body.task,
+        model: cfg.model,
+        modelCfg: cfg,
+        tools,
+        systemPrompt: body.systemPrompt,
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        status: result.status,
+        finalText: result.finalText,
+        steps: result.steps,
+        toolCalls: result.toolCalls.map((t) => ({ name: t.name, status: t.status, ms: t.ms })),
+        durationMs: result.durationMs,
+      });
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: e.message });
+    }
+  }
+
+  // ── 并行子代理 ──
+  if (p === '/api/harness/parallel' && method === 'POST') {
+    const body = await readBody(req);
+    const st = await loadConfigs();
+    const cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
+    if (!cfg) return sendJson(res, 400, { ok: false, error: '没有可用配置' });
+    try {
+      const perms = await toolslib.loadPerms();
+      const tools = body.tools === false ? [] : TOOL_REG.schemas(perms);
+      const results = await AGENT.spawnParallel(body.tasks || [], { model: cfg.model, modelCfg: cfg, tools });
+      return sendJson(res, 200, {
+        ok: true,
+        results: results.map((r) => ({
+          status: r.status,
+          finalText: r.finalText,
+          steps: r.steps,
+          toolCalls: r.toolCalls.map((t) => ({ name: t.name, status: t.status })),
+          durationMs: r.durationMs,
+        })),
+      });
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: e.message });
+    }
+  }
+
+  // ── 检查点 ──
+  if (p === '/api/harness/checkpoint' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const snap = await AGENT.checkpoint(body.runId || 'manual', body.label || '');
+      return sendJson(res, 200, { ok: true, checkpoint: { id: snap.id, at: snap.at, files: snap.files.length } });
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: e.message });
+    }
+  }
+  if (p === '/api/harness/checkpoint' && method === 'GET') {
+    const runId = url.searchParams.get('runId');
+    return sendJson(res, 200, { ok: true, checkpoints: AGENT.listCheckpoints(runId) });
+  }
+
+  // ───────── 统计 ─────────
+  if (p === '/api/stats' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, stats: await statslib.summary() });
+  }
+  if (p === '/api/stats/reset' && method === 'POST') {
+    await statslib.reset();
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // ───────── 权限 ─────────
+  if (p === '/api/permissions' && method === 'GET') {
+    const perms = await toolslib.loadPerms();
+    return sendJson(res, 200, { ok: true, permissions: perms, workdir: toolslib.workdir() });
+  }
+  if (p === '/api/permissions' && method === 'PUT') {
+    const body = await readBody(req);
+    const perms = await toolslib.savePerms(body);
+    return sendJson(res, 200, { ok: true, permissions: perms, workdir: toolslib.workdir() });
+  }
+  if (p === '/api/permissions/audit' && method === 'GET') {
+    const n = Number(url.searchParams.get('n')) || 100;
+    return sendJson(res, 200, { ok: true, audit: await toolslib.auditTail(n) });
+  }
+  if (p === '/api/tools' && method === 'GET') {
+    const schemas = await toolslib.toolSchemas();
+    return sendJson(res, 200, { ok: true, tools: schemas });
+  }
+  if (p === '/api/tools/call' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const r = await toolslib.callTool(body.name, body.args || {});
+      return sendJson(res, 200, r);
+    } catch (e) {
+      return sendJson(res, 200, { ok: false, error: e.message });
+    }
+  }
+
+  // ───────── 长期记忆 ─────────
+  if (p === '/api/memory' && method === 'GET') {
+    const db = await memlib.loadMemories();
+    return sendJson(res, 200, { ok: true, items: db.items.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))) });
+  }
+  if (p === '/api/memory' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const item = await memlib.addMemory({
+        text: body.text,
+        tags: Array.isArray(body.tags) ? body.tags : String(body.tags || '').split(/[,，]/).filter(Boolean),
+        source: body.source || 'manual',
+      });
+      return sendJson(res, 200, { ok: true, item });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: e.message });
+    }
+  }
+  const mMem = /^\/api\/memory\/([A-Za-z0-9_]+)$/.exec(p);
+  if (mMem && method === 'DELETE') {
+    const ok = await memlib.deleteMemory(mMem[1]);
+    return sendJson(res, 200, { ok });
+  }
+  if (p === '/api/memory/recall' && method === 'POST') {
+    const body = await readBody(req);
+    const items = await memlib.recallMemories(body.query || '', Number(body.limit) || 6);
+    return sendJson(res, 200, { ok: true, items });
+  }
+
+  // ───────── 知识库 ─────────
+  if (p === '/api/kb' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, docs: await memlib.listDocuments() });
+  }
+  if (p === '/api/kb' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      if (!body.text || !String(body.text).trim()) throw new Error('内容为空');
+      const doc = await memlib.addDocument({ name: body.name || '未命名', text: body.text, type: body.type || 'text' });
+      return sendJson(res, 200, { ok: true, doc });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: e.message });
+    }
+  }
+  const mKb = /^\/api\/kb\/([A-Za-z0-9_]+)$/.exec(p);
+  if (mKb && method === 'DELETE') {
+    const ok = await memlib.deleteDocument(mKb[1]);
+    return sendJson(res, 200, { ok });
+  }
+  if (p === '/api/kb/search' && method === 'POST') {
+    const body = await readBody(req);
+    const hits = await memlib.searchKB(body.query || '', Number(body.limit) || 5);
+    return sendJson(res, 200, { ok: true, hits });
+  }
+
+  // ───────── 文件上传（图片 / 文档）─────────
+  if (p === '/api/upload' && method === 'POST') {
+    let body;
+    try {
+      body = await readBody(req, 64 * 1024 * 1024);
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: e.message });
+    }
+    const name = String(body.name || 'file');
+    const b64 = String(body.data || '').replace(/^data:[^,]+,/, '');
+    const toKB = body.toKB !== false;
+    let buf;
+    try {
+      buf = Buffer.from(b64, 'base64');
+    } catch {
+      return sendJson(res, 400, { ok: false, error: 'base64 解码失败' });
+    }
+    if (!buf.length) return sendJson(res, 400, { ok: false, error: '文件为空' });
+
+    const ext = (name.split('.').pop() || '').toLowerCase();
+    const isImage = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext);
+
+    if (isImage) {
+      const mime = ext === 'jpg' ? 'jpeg' : ext;
+      return sendJson(res, 200, {
+        ok: true,
+        kind: 'image',
+        name,
+        bytes: buf.length,
+        dataUrl: `data:image/${mime};base64,${buf.toString('base64')}`,
+      });
+    }
+
+    // 文档 → 解析 → 入知识库
+    try {
+      const parsed = docslib.parseDocument(buf, name);
+      let doc = null;
+      if (toKB) {
+        doc = await memlib.addDocument({ name, text: parsed.text, type: parsed.type });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        kind: 'document',
+        name,
+        bytes: buf.length,
+        type: parsed.type,
+        chars: parsed.text.length,
+        preview: parsed.text.slice(0, 500),
+        doc,
+      });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: e.message });
+    }
+  }
+
+  // ───────── 设置 ─────────
+  const settingslib = require('./lib/settings');
+
+  if (p === '/api/settings' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, settings: await settingslib.load() });
+  }
+  if (p === '/api/settings' && method === 'PUT') {
+    const body = await readBody(req);
+    return sendJson(res, 200, { ok: true, settings: await settingslib.update(body) });
+  }
+  if (p === '/api/settings/reset' && method === 'POST') {
+    return sendJson(res, 200, { ok: true, settings: await settingslib.reset() });
+  }
+
+  // ───────── 常用词 ─────────
+  if (p === '/api/phrases' && method === 'GET') {
+    const s = await settingslib.load();
+    return sendJson(res, 200, { ok: true, phrases: s.quickPhrases || [] });
+  }
+  if (p === '/api/phrases' && method === 'PUT') {
+    const body = await readBody(req);
+    const list = Array.isArray(body.phrases) ? body.phrases.map((x) => String(x).slice(0, 200)).slice(0, 60) : [];
+    const s = await settingslib.update({ quickPhrases: list });
+    return sendJson(res, 200, { ok: true, phrases: s.quickPhrases });
+  }
+
+  // ───────── 远程控制 ─────────
+  if (p === '/api/remote' && method === 'GET') {
+    const s = await settingslib.load();
+    const r = s.remote || {};
+    let lanIp = '127.0.0.1';
+    try {
+      const os = require('os');
+      for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
+        for (const a of addrs || []) {
+          if (a.family === 'IPv4' && !a.internal) {
+            lanIp = a.address;
+            break;
+          }
+        }
+      }
+    } catch {}
+    return sendJson(res, 200, {
+      ok: true,
+      remote: {
+        enabled: !!r.enabled,
+        hasToken: !!r.token,
+        note: r.note,
+        port: PORT,
+        lanIp,
+        endpoints: [
+          'GET  /api/remote/ping',
+          'POST /api/remote/chat  {text, chatId?}',
+          'POST /api/remote/tool  {name, args}',
+          'GET  /api/remote/chats',
+        ],
+      },
+    });
+  }
+  if (p === '/api/remote' && method === 'PUT') {
+    const body = await readBody(req);
+    const patch = { remote: {} };
+    if (typeof body.enabled === 'boolean') patch.remote.enabled = body.enabled;
+    if (typeof body.token === 'string') patch.remote.token = body.token.trim();
+    if (typeof body.generateToken === 'boolean' && body.generateToken) {
+      patch.remote.token = crypto.randomBytes(24).toString('hex');
+    }
+    const s = await settingslib.update(patch);
+    return sendJson(res, 200, { ok: true, remote: { enabled: !!s.remote.enabled, hasToken: !!s.remote.token } });
+  }
+
+  // 远程调用端点（带 token 校验）
+  if (p.startsWith('/api/remote/')) {
+    const s = await settingslib.load();
+    if (!s.remote?.enabled) return sendJson(res, 403, { ok: false, error: '远程控制未启用' });
+    const tok = req.headers['x-remote-token'] || url.searchParams.get('token');
+    if (!s.remote.token || tok !== s.remote.token) {
+      return sendJson(res, 401, { ok: false, error: 'token 无效' });
+    }
+    if (p === '/api/remote/ping') {
+      return sendJson(res, 200, { ok: true, pong: Date.now(), host: HOST, port: PORT });
+    }
+    if (p === '/api/remote/chats') {
+      return sendJson(res, 200, { ok: true, chats: await listChats() });
+    }
+    if (p === '/api/remote/tool' && method === 'POST') {
+      const body = await readBody(req);
+      try {
+        const r = await toolslib.callTool(body.name, body.args || {});
+        return sendJson(res, 200, r);
+      } catch (e) {
+        return sendJson(res, 200, { ok: false, error: e.message });
+      }
+    }
+    if (p === '/api/remote/chat' && method === 'POST') {
+      // 转发到内部对话流（返回完整文本而非 SSE）
+      const body = await readBody(req);
+      const st2 = await loadConfigs();
+      const cfg = st2.configs.find((c) => c.id === body.configId) || st2.configs.find((c) => c.id === st2.activeId);
+      if (!cfg) return sendJson(res, 400, { ok: false, error: '没有可用配置' });
+      let chatId = body.chatId;
+      if (!chatId) {
+        const now = new Date().toISOString();
+        const c = { id: uid('chat_'), title: String(body.text || '远程对话').slice(0, 40), configId: cfg.id, messages: [], createdAt: now, updatedAt: now };
+        await writeJson(chatFile(c.id), c);
+        chatId = c.id;
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        chatId,
+        hint: '请用 /api/chat（SSE）发起实际对话，或使用本地界面',
+      });
+    }
+  }
+
+  return sendJson(res, 404, { ok: false, error: 'not found' });
+}
+
+// ───────────────────────── 会话级串行锁 ─────────────────────────
+// 同一会话的请求必须串行，否则并行请求会互相覆盖 chat.messages
+const chatLocks = new Map();
+
+async function withChatLock(chatId, fn) {
+  const prev = chatLocks.get(chatId) || Promise.resolve();
+  let release;
+  const cur = new Promise((r) => (release = r));
+  chatLocks.set(
+    chatId,
+    prev.then(() => cur)
+  );
+  await prev.catch(() => {});
+  try {
+    return await fn();
+  } finally {
+    release();
+    // 清理：若队尾就是自己，删掉，避免 Map 无限增长
+    if (chatLocks.get(chatId) === cur) chatLocks.delete(chatId);
+  }
+}
+
+// ───────────────────────── 对话流式处理 ─────────────────────────
+async function handleChatStream(req, res) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch (e) {
+    return sendJson(res, 400, { ok: false, error: e.message });
+  }
+
+  const st = await loadConfigs();
+  const cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
+  if (!cfg) return sendJson(res, 400, { ok: false, error: '没有可用配置' });
+  if (cfg.usable === false || cfg.protocol === 'realtime') {
+    return sendJson(res, 400, {
+      ok: false,
+      error: `「${cfg.name}」不支持文本对话接口（${cfg.protocol}）。请选择 Nex-N2.6 或 MOSS-VL-1.0。`,
+    });
+  }
+  if (!PROTOCOLS[cfg.protocol]) {
+    return sendJson(res, 400, { ok: false, error: '未知协议: ' + cfg.protocol });
+  }
+  if (!cfg.apiKey) return sendJson(res, 400, { ok: false, error: '配置缺少 API Key' });
+  if (!cfg.model) return sendJson(res, 400, { ok: false, error: '配置缺少模型 ID' });
+
+  const chat = await readJson(chatFile(body.chatId), null);
+  if (!chat) return sendJson(res, 404, { ok: false, error: '会话不存在' });
+
+  let text = String(body.text ?? '');
+  const images = Array.isArray(body.images) ? body.images.filter((x) => typeof x === 'string') : [];
+
+  if (!text.trim() && images.length === 0) {
+    return sendJson(res, 400, { ok: false, error: '消息为空' });
+  }
+
+  // moss-vl-1.0 只接受带图像的请求，纯文本会返回 400。
+  // 历史里已有图片（含本条）则允许，否则提前拦下并给出明确提示。
+  const VL_ONLY = /^moss-vl-1(\.0)?(-|$)/.test(cfg.model || '');
+  if (VL_ONLY) {
+    const hasImageNow = images.length > 0;
+    const hasImageInHistory = (chat.messages || []).some(
+      (m) => m.role === 'user' && Array.isArray(m.images) && m.images.length > 0
+    );
+    if (!hasImageNow && !hasImageInHistory) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: `「${cfg.model}」是纯视觉模型，只接受带图像的请求，纯文本会返回 400。请用 📎 附加一张图片，或切换到 Nex-N2.6。`,
+      });
+    }
+  }
+
+  // SSE 响应头
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  const emit = (obj) => {
+    if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  };
+
+  emit({ type: 'meta', model: cfg.model, configName: cfg.name, chatId: chat.id });
+
+  // 同一会话串行执行
+  return withChatLock(chat.id, async () => {
+    // 重新读取，拿到最新历史（排队期间可能已被前一个请求更新）
+    const fresh = (await readJson(chatFile(chat.id), null)) || chat;
+
+    const userMsg = { role: 'user', content: text, images, ts: new Date().toISOString() };
+
+    // 钩子：用户消息（可改写或阻断）
+    const userHook = await HOOKS.emitPoint('user.message', { text, images }, { chatId: fresh.id });
+    if (userHook.blocked) {
+      emit({ type: 'error', error: userHook.reason || '请求被阻止' });
+      if (!res.writableEnded) res.end();
+      return;
+    }
+    if (typeof userHook.modified === 'string' && userHook.modified !== text) {
+      text = userHook.modified;
+      userMsg.content = text;
+    }
+
+    fresh.messages.push(userMsg);
+    if (fresh.title === '新对话' && text.trim()) {
+      fresh.title = text.trim().slice(0, 40).replace(/\s+/g, ' ');
+    }
+    fresh.configId = cfg.id;
+    fresh.updatedAt = new Date().toISOString();
+    await writeJson(chatFile(fresh.id), fresh);
+    emit({ type: 'title', title: fresh.title });
+
+    const controller = new AbortController();
+    let clientGone = false;
+    req.on('close', () => {
+      clientGone = true;
+      controller.abort();
+    });
+
+    const TIMEOUT_MS = Number(cfg.timeoutMs) || 180000;
+
+    emit({ type: 'queue', state: 'waiting', limit: cfg.concurrency });
+    let releaseSlot;
+    try {
+      releaseSlot = await acquire(cfg.id, cfg.concurrency);
+    } catch {
+      return;
+    }
+    emit({ type: 'queue', state: 'running' });
+
+    // 超时从真正开始执行才计时，且每轮工具调用都会重置（长任务不被误杀）
+    let idleTimer = null;
+    const armTimeout = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        controller.abort(new Error(`请求超时（${Math.round(TIMEOUT_MS / 1000)}s 无响应）`));
+      }, TIMEOUT_MS);
+    };
+    armTimeout();
+
+    const t0 = Date.now();
+    let firstByteMs = null;
+    let assistantText = '';
+    let reasoning = '';
+    let usage = null;
+    let finished = false;
+    let toolRound = 0;
+
+    // ── 任务轨迹 ──
+    const task = new TaskTrace(fresh.id, { model: cfg.model, configName: cfg.name, prompt: text.slice(0, 120) });
+    const pushStep = (type, data) => {
+      const step = task.add(type, data);
+      emit({ type: 'trace', step });
+      emit({ type: 'progress', percent: task.progress(), status: task.status, steps: task.steps.length });
+      return step;
+    };
+    emit({ type: 'trace_start', taskId: task.id });
+    pushStep('start', { model: cfg.model });
+
+    // ── 上下文组装：记忆 + 知识库 + 裁切 ──
+    const features = cfg.features || {};
+    const injected = [];
+
+    // 读取检索设置
+    const settingslib = require('./lib/settings');
+    const appSettings = await settingslib.load();
+    const retr = appSettings.retrieval || {};
+    let embedFn = null;
+    if (retr.embedding?.enabled && retr.embedding?.model) {
+      const { makeEmbedder } = require('./lib/vector');
+      embedFn = makeEmbedder({ ...retr.embedding, enabled: true });
+    }
+
+    // 1) 长期记忆
+    if (features.memory !== false) {
+      try {
+        const rec = await memlib.recallMemories(text, 6);
+        if (rec.length) {
+          injected.push(
+            '以下是关于用户的长期记忆（供参考，不要原样复述）：\n' + rec.map((r) => `- ${r.text}`).join('\n')
+          );
+          emit({ type: 'context', kind: 'memory', count: rec.length, items: rec.map((r) => r.text) });
+          pushStep('context', { kind: 'memory', count: rec.length });
+        }
+      } catch {
+        /* 记忆检索失败不影响对话 */
+      }
+    }
+
+    // 2) 知识库检索（混合）
+    if (features.kb !== false) {
+      try {
+        const hits = await memlib.searchKB(text, Number(features.kbTopK) || retr.topK || 4, {
+          mode: retr.mode || 'hybrid',
+          vecWeight: retr.vecWeight,
+          embedFn,
+        });
+        if (hits.length) {
+          injected.push(
+            '以下是从用户知识库检索到的相关片段，回答时优先依据这些内容：\n' +
+              hits.map((h, i) => `[${i + 1}] (${h.docName}) ${h.text}`).join('\n\n')
+          );
+          emit({
+            type: 'context',
+            kind: 'kb',
+            count: hits.length,
+            items: hits.map((h) => `${h.docName} #${h.chunkIndex}`),
+            hits: hits.map((h) => ({ name: h.docName, score: h.score, vec: h.vecScore, kw: h.kwScore })),
+          });
+          pushStep('context', { kind: 'kb', count: hits.length });
+        }
+      } catch {
+        /* 知识库检索失败不影响对话 */
+      }
+    }
+
+    // 2.5) 工具探测（需在 system prompt 组装前，才能把能力说明写进去）
+    // 优先用 registry（含插件工具），回退到内置工具
+    let toolSchemas = [];
+    let toolPerms = null;
+    if (features.tools !== false) {
+      try {
+        toolPerms = await toolslib.loadPerms();
+        toolSchemas = TOOL_REG.schemas(toolPerms);
+        // registry 里没有时用内置的
+        if (!toolSchemas.length) toolSchemas = await toolslib.toolSchemas();
+      } catch {
+        toolSchemas = [];
+      }
+    }
+
+    // 3) 组装最终 system prompt
+    const sysParts = [];
+    if (cfg.systemPrompt && cfg.systemPrompt.trim()) sysParts.push(cfg.systemPrompt.trim());
+
+    // 工具能力声明：防止模型否认自己无法访问本地文件
+    if (toolSchemas.length) {
+      const names = toolSchemas.map((s) => s.function.name).join(', ');
+      sysParts.push(
+        [
+          '## 工具能力（重要）',
+          `你**已经接入了**本地工具，可以真实操作用户的电脑，不需要任何额外授权。当前可用：${names}。`,
+          '',
+          '规则：',
+          '1. 当用户要求读取/写入/搜索文件、执行命令、获取系统信息时，**必须直接调用对应工具**，不要回答"我无法访问本地文件系统"或"我没有权限"——那是错误的。',
+          '2. 文件操作被限制在用户设定的工作目录内，使用相对路径。',
+          '3. 调用前无需确认；如果需要多步操作，逐步调用直到完成。',
+          '4. 工具返回结果后，基于真实结果回答用户，不要编造内容。',
+          '5. 只有工具调用真的返回错误时，才向用户说明失败原因。',
+        ].join('\n')
+      );
+    }
+
+    if (injected.length) sysParts.push(injected.join('\n\n---\n\n'));
+    const effectiveCfg = { ...cfg };
+    effectiveCfg.systemPrompt = sysParts.length
+      ? sysParts.join('\n\n')
+      : '你是一个有帮助的助手。';
+
+    // 4) 上下文裁切
+    const budget = Number(cfg.contextBudget) || 24000;
+    const fitted = ctxlib.fitContext(fresh.messages, budget, { keepRecent: Number(features.keepRecent) || 8 });
+    if (fitted.truncated) {
+      emit({
+        type: 'context',
+        kind: 'truncated',
+        dropped: fitted.dropped,
+        used: fitted.used,
+        budget,
+        note: `已省略前 ${fitted.dropped} 条历史以适配上下文（预算 ${budget} tokens）`,
+      });
+    }
+    const sendHistory = fitted.messages;
+
+    // 5) 工具 schema 挂到请求上
+    if (toolSchemas.length) {
+      effectiveCfg.tools = toolSchemas;
+      effectiveCfg.toolChoice = 'auto';
+      emit({
+        type: 'context',
+        kind: 'tools',
+        count: toolSchemas.length,
+        items: toolSchemas.map((s) => s.function.name),
+      });
+    }
+
+    const pendingToolCalls = [];
+    const collectedResults = []; // 最近一轮工具结果，供兜底总结使用
+    const MAX_TOOL_ROUNDS = 5;
+
+    const handlers = {
+      onDelta: (d) => {
+        if (firstByteMs == null) {
+          firstByteMs = Date.now() - t0;
+          pushStep('think', { kind: 'first_token', ms: firstByteMs });
+        }
+        assistantText += d;
+        emit({ type: 'delta', delta: d });
+      },
+      onReasoning: (d) => {
+        if (firstByteMs == null) {
+          firstByteMs = Date.now() - t0;
+          pushStep('think', { kind: 'first_token', ms: firstByteMs });
+        }
+        reasoning += d;
+        emit({ type: 'reasoning', delta: d });
+      },
+      onUsage: (u) => {
+        usage = u;
+        emit({ type: 'usage', usage: u });
+      },
+      onToolCalls: (tc) => {
+        pendingToolCalls.push(...tc);
+      },
+    };
+
+    try {
+      await PROTOCOLS[cfg.protocol](effectiveCfg, sendHistory, controller.signal, handlers);
+
+      // ── 工具调用循环（仅 openai-chat 支持）──
+      while (
+        pendingToolCalls.length &&
+        toolRound < MAX_TOOL_ROUNDS &&
+        !clientGone &&
+        (cfg.protocol === 'openai-chat' || cfg.protocol === 'openai-responses')
+      ) {
+        toolRound++;
+        armTimeout(); // 每轮重置超时，避免长任务被误杀
+        const calls = pendingToolCalls.splice(0, pendingToolCalls.length);
+        emit({ type: 'tool_round', round: toolRound, calls: calls.map((c) => ({ name: c.function?.name, args: c.function?.arguments })) });
+
+        const results = [];
+        collectedResults.length = 0; // 只保留最近一轮，避免上下文爆掉
+        for (const call of calls) {
+          let args = {};
+          try {
+            args = JSON.parse(call.function?.arguments || '{}');
+          } catch {
+            args = {};
+          }
+
+          // 工具开始
+          pushStep('tool_call', { name: call.function?.name, args: String(call.function?.arguments || '').slice(0, 500) });
+
+          // 钩子：工具执行前（可阻断）
+          const hookRes = await HOOKS.emitPoint(
+            'tool.before',
+            { name: call.function?.name, args, id: call.id },
+            { chatId: fresh.id }
+          );
+          if (hookRes.blocked) {
+            const blockedRes = { ok: false, tool: call.function?.name, error: hookRes.reason };
+            results.push({ call, r: blockedRes });
+            collectedResults.push({ name: call.function?.name, ok: false, error: hookRes.reason });
+            emit({ type: 'tool_blocked', name: call.function?.name, reason: hookRes.reason });
+            continue;
+          }
+
+          // 审批策略
+          const regTool = TOOL_REG.get(call.function?.name);
+          const verdict = APPROVAL.evaluate(call.function?.name, {
+            danger: regTool?.danger || toolslib.TOOLS[call.function?.name] ? 'write' : 'safe',
+            path: args.path,
+            command: args.command,
+          });
+          if (verdict.action === 'deny') {
+            const denyRes = { ok: false, tool: call.function?.name, error: `被策略拒绝：${verdict.reason}` };
+            results.push({ call, r: denyRes });
+            collectedResults.push({ name: call.function?.name, ok: false, error: denyRes.error });
+            emit({ type: 'tool_denied', name: call.function?.name, reason: verdict.reason });
+            continue;
+          }
+          if (verdict.action === 'ask') {
+            emit({ type: 'approval_request', name: call.function?.name, args, reason: verdict.reason, id: call.id });
+            const ans = await APPROVAL.request(call.function?.name, { args, reason: verdict.reason });
+            if (!ans.approved) {
+              const rejRes = { ok: false, tool: call.function?.name, error: `用户拒绝：${ans.reason || ''}` };
+              results.push({ call, r: rejRes });
+              collectedResults.push({ name: call.function?.name, ok: false, error: rejRes.error });
+              emit({ type: 'tool_rejected', name: call.function?.name, reason: ans.reason || '' });
+              continue;
+            }
+            emit({ type: 'approval_granted', name: call.function?.name });
+          }
+
+          const r = await toolslib
+            .callTool(call.function?.name, args, (phase, detail) => {
+              emit({ type: 'tool_progress', phase, name: call.function?.name, detail });
+            })
+            .catch((e) => ({ ok: false, tool: call.function?.name, error: e.message }));
+
+          // 钩子：工具执行后
+          await HOOKS.emitPoint('tool.after', { name: call.function?.name, args, id: call.id, result: r }, { chatId: fresh.id });
+
+          results.push({ call, r });
+          collectedResults.push({ name: call.function?.name, ok: r.ok, result: r.result, error: r.error });
+
+          // 工具结果 + 产出文件
+          const files = extractFiles(call.function?.name, r.result);
+          pushStep('tool_result', {
+            name: call.function?.name,
+            ok: r.ok,
+            ms: r.ms,
+            preview: r.ok ? JSON.stringify(r.result).slice(0, 300) : r.error,
+            files: files.length ? files : undefined,
+          });
+          for (const f of files) pushStep('file', { path: f.path, action: f.action });
+
+          emit({
+            type: 'tool_result',
+            name: call.function?.name,
+            ok: r.ok,
+            ms: r.ms,
+            preview: r.ok ? JSON.stringify(r.result).slice(0, 600) : r.error,
+            files,
+          });
+        }
+
+        // 把工具结果送回模型（直接传完整消息列表，不走 history 转换）
+        // 注意：带 tool_calls 的 assistant 消息必须同时附带 tools 定义，
+        // 否则部分上游（如 MOSS nex）会返回空响应，表现为「卡住不动」。
+        const followUp = [
+          { role: 'system', content: effectiveCfg.systemPrompt || 'You are a helpful assistant.' },
+          ...buildOpenAIMessages('', sendHistory),
+          {
+            role: 'assistant',
+            // 部分上游不接受 null，统一给空串
+            content: assistantText || '',
+            tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: c.function })),
+          },
+          ...results.map(({ call, r }) => ({
+            role: 'tool',
+            tool_call_id: call.id,
+            content: JSON.stringify(r.ok ? r.result : { error: r.error }).slice(0, 8000),
+          })),
+        ];
+
+        // 必须传 effectiveCfg（含 tools），不能用原始 cfg
+        await callWithRawMessages(effectiveCfg, followUp, controller.signal, handlers);
+      }
+
+      // 兜底：工具跑完了但模型没给任何正文，不能静默留白
+      if (!assistantText.trim() && toolRound > 0) {
+        // 先尝试一次「不带工具」的总结调用，强制模型输出文字
+        try {
+          armTimeout(); // 兜底总结也重置超时
+          const plainCfg = { ...effectiveCfg, tools: [], toolChoice: 'none' };
+          // 把真实的工具结果喂进去，否则模型会编造内容
+          const factSheet = collectedResults.length
+            ? collectedResults
+                .map((x) => {
+                  const body = x.ok
+                    ? JSON.stringify(x.result).slice(0, 1200)
+                    : `错误：${x.error}`;
+                  return `- ${x.name} → ${body}`;
+                })
+                .join('\n')
+            : '（本轮没有工具输出）';
+          const summaryMsgs = [
+            {
+              role: 'system',
+              content:
+                (effectiveCfg.systemPrompt || 'You are a helpful assistant.') +
+                '\n\n你现在只能依据下面提供的工具执行结果回答，禁止编造任何未出现的信息。不要再调用工具。',
+            },
+            ...buildOpenAIMessages('', sendHistory),
+            {
+              role: 'user',
+              content: `这是刚才工具的真实执行结果：\n${factSheet}\n\n请用一两句话如实总结，并直接回答我的问题。`,
+            },
+          ];
+          const beforeLen = assistantText.length;
+          await callWithRawMessages(plainCfg, summaryMsgs, controller.signal, {
+            onDelta: (d) => {
+              assistantText += d;
+              emit({ type: 'delta', delta: d });
+            },
+            onReasoning: () => {},
+            onUsage: () => {},
+            onToolCalls: () => {},
+          });
+          if (assistantText.length === beforeLen) assistantText = '';
+        } catch {
+          /* 总结调用失败则走静态兜底 */
+        }
+      }
+
+      // 仍然为空 → 静态兜底，保证用户能看到东西
+      if (!assistantText.trim() && toolRound > 0) {
+        const seen = new Set();
+        const files = (task.files || []).filter((f) => {
+          if (seen.has(f.path)) return false;
+          seen.add(f.path);
+          return true;
+        });
+        const fileNote = files.length
+          ? `\n\n产出文件：\n${files.map((f) => `- ${f.path}`).join('\n')}`
+          : '';
+        const fallback = `工具已执行完成，但模型没有返回文字总结。${fileNote}\n\n可以换个说法再问一次，或直接查看上方工具卡片的执行结果。`;
+        assistantText = fallback;
+        emit({ type: 'delta', delta: fallback });
+      }
+
+      finished = true;
+    } catch (err) {
+      const msg =
+        err?.name === 'AbortError' || controller.signal.aborted
+          ? clientGone
+            ? '已停止生成'
+            : '请求超时或被中止'
+          : err?.message || String(err);
+      emit({ type: 'error', error: msg });
+    } finally {
+      if (idleTimer) clearTimeout(idleTimer);
+      const totalMs = Date.now() - t0;
+      try {
+        releaseSlot && releaseSlot();
+      } catch {
+        /* ignore */
+      }
+
+      // 统计记录
+      statslib
+        .record({
+          model: cfg.model,
+          configId: cfg.id,
+          ok: finished,
+          usage,
+          firstByteMs,
+          totalMs,
+        })
+        .catch(() => {});
+
+      emit({ type: 'metrics', firstByteMs, totalMs, toolRounds: toolRound });
+
+      // 结束轨迹
+      task.finish(finished ? 'done' : 'error', { firstByteMs, totalMs, toolRounds: toolRound });
+      task.add('done', { tokensIn: usage?.prompt_tokens ?? usage?.input_tokens ?? 0, tokensOut: usage?.completion_tokens ?? usage?.output_tokens ?? 0 });
+      saveTask(task).catch(() => {});
+      emit({ type: 'progress', percent: 100, status: task.status, steps: task.steps.length });
+      emit({ type: 'trace_end', summary: task.summary() });
+
+      if (assistantText || reasoning) {
+        // 从回复中抽取「建议按钮」与「询问卡片」，并把标记从正文里剥掉
+        let parsed = { clean: assistantText, suggestions: [], ask: null };
+        try {
+          parsed = require('./lib/extract').parseReply(assistantText);
+        } catch {
+          /* 解析失败则原样保留 */
+        }
+
+        fresh.messages.push({
+          role: 'assistant',
+          content: parsed.clean || assistantText,
+          reasoning: reasoning || undefined,
+          model: cfg.model,
+          usage: usage || undefined,
+          firstByteMs: firstByteMs || undefined,
+          totalMs,
+          finished,
+          taskId: task.id,
+          files: task.files.length ? task.files : undefined,
+          suggestions: parsed.suggestions.length ? parsed.suggestions : undefined,
+          ask: parsed.ask || undefined,
+          ts: new Date().toISOString(),
+        });
+
+        // 告知前端：正文可能需要替换（因为剥掉了标记）
+        if (parsed.suggestions.length || parsed.ask) {
+          emit({ type: 'reply_meta', suggestions: parsed.suggestions, ask: parsed.ask, clean: parsed.clean });
+        }
+      }
+      fresh.updatedAt = new Date().toISOString();
+      fresh.unread = true;
+      await writeJson(chatFile(fresh.id), fresh).catch(() => {});
+
+      emit({ type: 'done', finished, chatId: fresh.id });
+      if (!res.writableEnded) res.end();
+    }
+  });
+}
+
+// ───────────────────────── 启动 ─────────────────────────
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  try {
+    if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
+    return await serveStatic(req, res, url.pathname);
+  } catch (e) {
+    if (!res.headersSent) sendJson(res, 500, { ok: false, error: e.message });
+    else if (!res.writableEnded) res.end();
+  }
+});
+
+(async () => {
+  await fsp.mkdir(CHAT_DIR, { recursive: true });
+  await loadConfigs();
+  if (process.argv.includes('--open')) {
+    const { exec } = require('child_process');
+    setTimeout(() => {
+      exec(`start "" "http://${HOST}:${PORT}"`, () => {});
+    }, 600);
+  }
+  server.listen(PORT, HOST, () => {
+    console.log('');
+    console.log('  ╭──────────────────────────────────────────╮');
+    console.log('  │   MOSS Chat  ·  本地多配置 AI 对话工具     │');
+    console.log('  ╰──────────────────────────────────────────╯');
+    console.log('');
+    console.log(`   地址:  http://${HOST}:${PORT}`);
+    console.log(`   数据:  ${DATA_DIR}`);
+    console.log('');
+    console.log('   Ctrl+C 退出');
+    console.log('');
+  });
+})();

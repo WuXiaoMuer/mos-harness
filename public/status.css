@@ -1,0 +1,330 @@
+/* ── 消息状态栏 ── */
+.msg-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+  color: #5c6478;
+  padding: 0 3px;
+}
+.msg-status .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid #262c3a;
+  white-space: nowrap;
+}
+.msg-status .chip.ok { color: #6fd6a0; border-color: #1d3a2c; background: rgba(55, 201, 139, 0.08); }
+.msg-status .chip.warn { color: #e0b050; border-color: #3a2f1d; background: rgba(240, 180, 41, 0.08); }
+.msg-status .chip.err { color: #ef8a97; border-color: #4a2630; background: rgba(239, 91, 107, 0.08); }
+.msg-status .chip.act { cursor: pointer; }
+.msg-status .chip.act:hover { background: rgba(255, 255, 255, 0.09); }
+
+/* ── 任务进度条 ── */
+.progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+  padding: 0 3px;
+}
+.progress-bar {
+  flex: 1;
+  height: 3px;
+  background: #232838;
+  border-radius: 3px;
+  overflow: hidden;
+  position: relative;
+}
+.progress-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), #a86bff);
+  border-radius: 3px;
+  transition: width 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.progress-bar.done i { background: linear-gradient(90deg, #2fa06a, #37c98b); }
+.progress-bar.err i { background: linear-gradient(90deg, #c04050, #ef5b6b); }
+.progress-label {
+  font-size: 10.5px;
+  font-family: var(--mono);
+  color: #5c6478;
+  flex: 0 0 auto;
+  min-width: 62px;
+  text-align: right;
+}
+
+/* ── 工具卡片（带进度）── */
+.tool-card {
+  background: #16121f;
+  border: 1px solid #33284a;
+  border-radius: 9px;
+  margin: 9px 0;
+  overflow: hidden;
+}
+.tool-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  background: #1c1729;
+  border-bottom: 1px solid #2c2340;
+  font-size: 12px;
+  font-family: var(--mono);
+}
+.tool-head .tname { color: #b48fe0; font-weight: 600; }
+.tool-head .tstate {
+  font-size: 10px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #2c2340;
+  color: #9b8ab8;
+}
+.tool-head .tstate.run { background: #3a2c1d; color: #e0b050; }
+.tool-head .tstate.ok { background: #1d3a2c; color: #6fd6a0; }
+.tool-head .tstate.bad { background: #3a1d24; color: #ef8a97; }
+.tool-head .tms { margin-left: auto; color: #5c6478; font-size: 10.5px; }
+.tool-body { padding: 8px 11px; font-size: 11.5px; font-family: var(--mono); color: #8b93a5; }
+.tool-body .args { color: #6c7590; word-break: break-all; }
+.tool-body .res { margin-top: 6px; color: #96a0b5; white-space: pre-wrap; word-break: break-all; max-height: 200px; overflow-y: auto; }
+.tool-body .res.err { color: #ef8a97; }
+.tool-spinner {
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid #4a3a5f;
+  border-top-color: #b48fe0;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  flex: 0 0 11px;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ── 产出文件卡片 ── */
+.file-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 7px 0;
+  padding: 8px 11px;
+  background: #131a24;
+  border: 1px solid #24303f;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+.file-card .fico {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: #1c2735;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  flex: 0 0 26px;
+}
+.file-card .fbody { flex: 1; min-width: 0; }
+.file-card .fname {
+  font-family: var(--mono);
+  color: #c8d3e4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-card .fmeta { font-size: 10.5px; color: #5c6478; font-family: var(--mono); margin-top: 2px; }
+.file-card .fbtns { display: flex; gap: 5px; flex: 0 0 auto; }
+.file-card button {
+  border: 1px solid #2e3a4d;
+  background: #1a2432;
+  color: #9aa8bd;
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.file-card button:hover { background: #24303f; color: #dbe4f2; }
+
+/* ── 轨迹时间线 ── */
+.trace-panel {
+  margin: 8px 0;
+  border: 1px solid #262c3a;
+  border-radius: 9px;
+  background: #12151d;
+  overflow: hidden;
+}
+.trace-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  cursor: pointer;
+  font-size: 12px;
+  color: #8b93a5;
+  user-select: none;
+  font-family: var(--mono);
+}
+.trace-head:hover { background: rgba(255, 255, 255, 0.02); }
+.trace-head .arrow { font-size: 9px; color: #5c6478; transition: transform 0.15s; }
+.trace-panel.open .trace-head .arrow { transform: rotate(90deg); }
+.trace-body {
+  display: none;
+  padding: 4px 11px 10px;
+  border-top: 1px solid #1e222c;
+}
+.trace-panel.open .trace-body { display: block; }
+.trace-step {
+  display: flex;
+  gap: 9px;
+  padding: 3px 0;
+  font-size: 11px;
+  font-family: var(--mono);
+  color: #7b8499;
+  border-left: 1px solid #262c3a;
+  padding-left: 11px;
+  margin-left: 4px;
+  position: relative;
+}
+.trace-step::before {
+  content: '';
+  position: absolute;
+  left: -3.5px;
+  top: 9px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3a4256;
+}
+.trace-step.ok::before { background: #37c98b; }
+.trace-step.err::before { background: #ef5b6b; }
+.trace-step.tool::before { background: #a86bff; }
+.trace-step.file::before { background: #4f8cff; }
+.trace-step .tlabel { color: #9aa3b8; flex: 0 0 auto; min-width: 62px; }
+.trace-step .tdetail { color: #646d82; word-break: break-all; }
+.trace-step .tms { margin-left: auto; color: #4a5266; flex: 0 0 auto; }
+
+/* ── 常用词 ── */
+.quick-phrases {
+  max-width: 820px;
+  margin: 0 auto 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 2px;
+}
+.qp {
+  font-size: 11.5px;
+  padding: 3px 11px;
+  border-radius: 999px;
+  background: #1b2029;
+  border: 1px solid #2a3040;
+  color: #95a0b5;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.qp:hover { background: #24303f; border-color: #3a4a60; color: #d6dfee; }
+.qp.add { color: #5c6478; border-style: dashed; }
+
+/* ── 会话列表项（重写，避免与旧规则冲突）── */
+.chat-item {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  align-items: stretch;
+  padding: 8px 9px 8px 11px;
+  gap: 7px;
+}
+.chat-item > span {
+  /* 旧规则 .chat-item span { flex:1 } 会误伤内部 span，这里重置 */
+  flex: none;
+  overflow: visible;
+  text-overflow: clip;
+}
+.chat-item .ci-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chat-item .ci-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.chat-item .ci-title > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+.chat-item .ci-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--muted-dim, #4f586d);
+  font-family: var(--mono);
+  overflow: hidden;
+}
+.chat-item .ci-sub > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.chat-item .pin { color: var(--warn, #e0b050); font-size: 10px; flex: 0 0 auto; }
+.chat-item .unread-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: 0 0 6px;
+  box-shadow: 0 0 6px var(--accent);
+}
+.chat-item .ci-actions {
+  display: none;
+  gap: 1px;
+  flex: 0 0 auto;
+  align-items: center;
+}
+.chat-item:hover .ci-actions { display: flex; }
+.chat-item .ci-actions button {
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+.chat-item .ci-actions button:hover { color: var(--text); background: var(--bg-4, #2a3040); }
+
+/* 回收站条目 */
+.trash-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  margin-bottom: 7px;
+  background: var(--bg-3);
+}
+.trash-item .grow { flex: 1; min-width: 0; }
+.trash-item .t { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trash-item .m { font-size: 10.5px; color: var(--muted); font-family: var(--mono); margin-top: 2px; }

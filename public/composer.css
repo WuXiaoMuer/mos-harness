@@ -1,0 +1,236 @@
+/* ═══════════════════════════════════════════════
+   输入区下栏：模型切换 + 上下文环 + 操作按钮
+   ═══════════════════════════════════════════════ */
+
+.composer-bar {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 0 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+}
+
+/* ── 模型选择胶囊 ── */
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 12px;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  max-width: 260px;
+  transition: background .14s, border-color .14s, color .14s;
+  white-space: nowrap;
+}
+.pill-btn:hover {
+  background: var(--bg-4);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  color: var(--text);
+}
+.pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex: 0 0 6px;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--ok) 60%, transparent);
+}
+.pill-dot.warn { background: var(--warn); box-shadow: 0 0 6px color-mix(in srgb, var(--warn) 60%, transparent); }
+.pill-dot.bad { background: var(--danger); box-shadow: 0 0 6px color-mix(in srgb, var(--danger) 60%, transparent); }
+#modelPillLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pill-caret {
+  font-size: 9px;
+  opacity: 0.55;
+  flex: 0 0 auto;
+}
+
+/* ── 上下文占用环 ── */
+.ctx-ring-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px 3px 4px;
+  border-radius: 999px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-family: var(--mono);
+  cursor: pointer;
+  transition: background .14s, border-color .14s, color .14s;
+}
+.ctx-ring-btn:hover {
+  background: var(--bg-3);
+  border-color: var(--line);
+  color: var(--text-2);
+}
+.ctx-ring { flex: 0 0 auto; display: block; }
+.ctx-ring .ring-bg {
+  stroke: var(--bg-4);
+}
+.ctx-ring .ring-fg {
+  stroke: var(--accent);
+  transition: stroke-dashoffset .4s cubic-bezier(.4,0,.2,1), stroke .25s;
+}
+.ctx-ring.fg-warn .ring-fg { stroke: var(--warn); }
+.ctx-ring.fg-bad .ring-fg { stroke: var(--danger); }
+#ctxPct {
+  font-variant-numeric: tabular-nums;
+  min-width: 26px;
+  text-align: right;
+}
+
+/* ── 模型下拉浮层 ── */
+.model-menu {
+  position: fixed;
+  z-index: 200;
+  min-width: 260px;
+  max-width: 340px;
+  max-height: 60vh;
+  overflow-y: auto;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: var(--shadow);
+  padding: 6px;
+  animation: menuIn .12s ease-out;
+}
+@keyframes menuIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.model-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.model-menu-item:hover {
+  background: var(--bg-3);
+}
+.model-menu-item.active {
+  background: var(--accent-dim);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.model-menu-item.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.model-menu-item .mmi-body { flex: 1; min-width: 0; }
+.model-menu-item .mmi-name {
+  font-size: 13px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-menu-item .mmi-sub {
+  font-size: 10.5px;
+  color: var(--muted-dim);
+  font-family: var(--mono);
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-menu-item .mmi-check {
+  color: var(--accent);
+  font-size: 12px;
+  flex: 0 0 auto;
+}
+.model-menu-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 5px 4px;
+}
+.model-menu-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 12.5px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 35%, transparent);
+  margin-top: 4px;
+}
+.model-menu-add:hover {
+  background: var(--accent-dim);
+}
+
+/* ── 上下文详情浮层 ── */
+.ctx-pop {
+  position: fixed;
+  z-index: 200;
+  min-width: 230px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: var(--shadow);
+  padding: 12px 14px;
+  animation: menuIn .12s ease-out;
+}
+.ctx-pop .cp-title {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 9px;
+  letter-spacing: .3px;
+}
+.ctx-pop .cp-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 12px;
+  font-family: var(--mono);
+  padding: 3px 0;
+  color: var(--text-2);
+}
+.ctx-pop .cp-row .k { color: var(--muted); }
+.ctx-pop .cp-bar {
+  height: 4px;
+  background: var(--bg-4);
+  border-radius: 3px;
+  overflow: hidden;
+  margin: 9px 0 6px;
+}
+.ctx-pop .cp-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--purple));
+  border-radius: 3px;
+  transition: width .3s;
+}
+.ctx-pop .cp-hint {
+  font-size: 11px;
+  color: var(--muted-dim);
+  line-height: 1.6;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+/* ── 侧栏精简后 ── */
+.sidebar { gap: 10px; }
+.side-section { gap: 6px; }
+
+/* 移动端 */
+@media (max-width: 760px) {
+  .composer-bar { padding: 0 12px; }
+  .pill-btn { max-width: 150px; }
+  #hintModel { display: none; }
+}

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="theme-color" content="#0d0f14" />
+<title>MOSS Chat</title>
+<link rel="icon" href="/favicon.png" />
+<link rel="apple-touch-icon" href="/favicon.png" />
+<link rel="stylesheet" href="/style.css" />
+<link rel="stylesheet" href="/chat.css" />
+<link rel="stylesheet" href="/status.css" />
+<link rel="stylesheet" href="/panels.css" />
+<link rel="stylesheet" href="/theme.css" />
+<link rel="stylesheet" href="/theme-fix.css" />
+<link rel="stylesheet" href="/composer.css" />
+<link rel="stylesheet" href="/notify.css" />
+<link rel="stylesheet" href="/anim.css" />
+<link rel="stylesheet" href="/refine.css" />
+<link rel="stylesheet" href="/layout.css" />
+</head>
+<body>
+<div class="app">
+  <!-- 侧栏 -->
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <div class="brand-text">MOSS Chat</div>
+    </div>
+
+    <button class="btn btn-primary btn-block" id="btnNewChat">＋ 新对话</button>
+
+    <div class="side-section side-grow">
+      <div class="side-tabs">
+        <button class="side-tab active" data-panel="chats">会话</button>
+        <button class="side-tab" data-panel="kb">知识库</button>
+        <button class="side-tab" data-panel="memory">记忆</button>
+        <button class="side-tab" data-panel="stats">统计</button>
+      </div>
+      <div class="chat-list" id="chatList"></div>
+    </div>
+
+    <div class="side-foot">
+      <span id="statusDot" class="dot"></span>
+      <span id="statusText">就绪</span>
+      <span style="flex:1"></span>
+      <button class="icon-btn" id="btnTheme" title="配色主题">🎨</button>
+      <button class="icon-btn" id="btnSideSettings" title="设置">⚙</button>
+    </div>
+  </aside>
+
+  <!-- 主区 -->
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn only-mobile" id="btnToggleSide">☰</button>
+      <div class="topbar-title" id="chatTitle">新对话</div>
+      <div class="topbar-model" id="topbarModel"></div>
+      <button class="icon-btn bell-btn" id="btnBell" title="任务中心">
+        🔔
+        <span class="bell-badge" id="bellBadge">0</span>
+      </button>
+      <div class="topbar-progress" id="topbarProgress"><i></i></div>
+    </header>
+
+    <div class="messages" id="messages">
+      <div class="welcome" id="welcome">
+        <h1>开始新的对话</h1>
+        <p>当前使用 <b id="welcomeModel">—</b></p>
+        <div class="welcome-tips">
+          <div class="tip"><b>Nex-N2.6</b> 推理模型，支持文本 / 图片 / 视频，免费</div>
+          <div class="tip"><b>MOSS-VL-1.0</b> 纯视觉理解，图片识别更快，免费</div>
+          <div class="tip">并发上限 3，超出会排队等待</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="composer">
+      <div class="composer-top">
+        <span id="permHost"></span>
+        <div class="quick-phrases" id="quickPhrases"></div>
+      </div>
+      <div class="attachments" id="attachments"></div>
+      <div class="composer-box">
+        <label class="icon-btn attach" title="添加图片或文档">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+               stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 11.5 11.5 20a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 18a2 2 0 0 1-3-3l7-7"/>
+          </svg>
+          <input type="file" id="fileInput" accept="image/*" multiple hidden />
+        </label>
+        <textarea id="input" rows="1" placeholder="输入消息，Enter 发送，Shift+Enter 换行"></textarea>
+        <button class="btn btn-primary send" id="btnSend" title="发送">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+               stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 3 10.5 13.5"/><path d="M21 3 14 21l-3.5-7.5L3 10z"/>
+          </svg>
+        </button>
+        <button class="btn btn-danger send hidden" id="btnStop" title="停止">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" stroke="none">
+            <rect x="6" y="6" width="12" height="12" rx="2"/>
+          </svg>
+        </button>
+      </div>
+      <div class="composer-bar">
+        <!-- 模型选择（醒目下拉） -->
+        <button class="model-pick" id="btnModelPick" title="切换模型">
+          <span class="mp-dot"></span>
+          <span class="mp-body">
+            <span id="modelPillLabel">选择模型</span>
+            <span id="modelPillSub" class="mp-sub"></span>
+          </span>
+          <svg class="mp-caret" viewBox="0 0 24 24" width="12" height="12" fill="none"
+               stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 9l6 6 6-6"/>
+          </svg>
+        </button>
+
+        <!-- 上下文占用环 -->
+        <button class="ctx-ring-btn" id="btnCtxRing" title="上下文占用">
+          <svg class="ctx-ring" viewBox="0 0 36 36" width="20" height="20">
+            <circle class="ring-bg" cx="18" cy="18" r="15.5" fill="none" stroke-width="3.5" />
+            <circle class="ring-fg" id="ctxRingFg" cx="18" cy="18" r="15.5" fill="none" stroke-width="3.5"
+                    stroke-dasharray="97.4" stroke-dashoffset="97.4" stroke-linecap="round"
+                    transform="rotate(-90 18 18)" />
+          </svg>
+          <span id="ctxPct">0%</span>
+        </button>
+
+        <span class="spacer"></span>
+
+        <button class="icon-btn" id="btnParams" title="参数调节">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+               stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3.2"/>
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- 配置管理弹窗 -->
+<div class="modal-mask hidden" id="modalMask">
+  <div class="modal">
+    <div class="modal-head">
+      <div>模型配置</div>
+      <button class="icon-btn" id="btnCloseModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="cfg-list" id="cfgList"></div>
+      <div class="cfg-editor">
+        <div class="editor-title" id="editorTitle">选择一个配置进行编辑</div>
+        <div class="form" id="cfgForm">
+          <label>名称<input id="fName" /></label>
+          <label>接口地址<input id="fBaseUrl" placeholder="https://api.mosi.cn" /></label>
+          <label>API Key<input id="fApiKey" type="password" /></label>
+          <div class="row">
+            <label>模型 ID
+              <div class="input-with-btn">
+                <input id="fModel" placeholder="nex-n2.6" />
+                <button class="btn btn-ghost btn-sm" id="btnFetchModels">拉取</button>
+              </div>
+            </label>
+            <label>协议
+              <select id="fProtocol">
+                <option value="openai-chat">OpenAI Chat</option>
+                <option value="openai-responses">OpenAI Responses</option>
+                <option value="anthropic-messages">Anthropic Messages</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label>max_tokens<input id="fMaxTokens" type="number" min="1" /></label>
+            <label>并发上限<input id="fConcurrency" type="number" min="1" max="32" /></label>
+          </div>
+          <div class="row">
+            <label>流式策略
+              <select id="fStreamMode">
+                <option value="auto">自动（流式，失败则回退）</option>
+                <option value="nonstream">强制非流式</option>
+              </select>
+            </label>
+            <label>超时(秒)<input id="fTimeout" type="number" min="10" /></label>
+          </div>
+          <div class="row">
+            <label>temperature<input id="fTemperature" type="number" step="0.1" min="0" max="2" placeholder="留空用默认" /></label>
+          </div>
+          <label>系统提示词<textarea id="fSystem" rows="3" placeholder="可选"></textarea></label>
+          <label>备注<textarea id="fNote" rows="2" placeholder="可选"></textarea></label>
+          <div class="form-actions">
+            <button class="btn btn-primary" id="btnSaveCfg">保存</button>
+            <button class="btn btn-ghost" id="btnTestCfg">测试连接</button>
+            <button class="btn btn-danger" id="btnDeleteCfg">删除</button>
+          </div>
+          <div class="test-result hidden" id="testResult"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 通用抽屉 -->
+<div class="drawer-mask hidden" id="drawerMask">
+  <div class="drawer">
+    <div class="drawer-head">
+      <span id="drawerTitle">面板</span>
+      <span class="grow"></span>
+      <button class="icon-btn" id="btnCloseDrawer">✕</button>
+    </div>
+    <div class="drawer-tabs" id="drawerTabs"></div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </div>
+</div>
+
+<!-- 上传输入 -->
+<input type="file" id="docInput" accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.html,.json,.log,.py,.js,.ts" multiple hidden />
+
+<script src="/icons.js?v=14"></script>
+<script src="/markdown.js?v=14"></script>
+<script src="/ui.js?v=14"></script>
+<script src="/panels.js?v=14"></script>
+<script src="/panels2.js?v=14"></script>
+<script src="/addmodel.js?v=14"></script>
+<script src="/theme.js?v=14"></script>
+<script src="/widgets.js?v=14"></script>
+<script src="/harness.js?v=14"></script>
+<script src="/notify.js?v=14"></script>
+<script src="/composer.js?v=14"></script>
+<script src="/app.js?v=14"></script>
+</body>
+</html>

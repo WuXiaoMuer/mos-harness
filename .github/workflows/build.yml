@@ -1,0 +1,135 @@
+name: build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+    paths: ['server.js', 'assets.js', 'public/**', 'build/**', '.github/workflows/**']
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 语法检查
+        run: |
+          node --check server.js
+          node --check assets.js
+          node --check public/app.js
+      - name: 启动并冒烟测试
+        run: |
+          node server.js &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8787/api/configs > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8787/ -o /dev/null
+          curl -sf http://127.0.0.1:8787/api/configs -o /dev/null
+          echo "冒烟测试通过"
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: bun-linux-x64
+            artifact: moss-chat-linux-x64
+          - target: bun-linux-arm64
+            artifact: moss-chat-linux-arm64
+          - target: bun-linux-x64-musl
+            artifact: moss-chat-linux-x64-musl
+          - target: bun-windows-x64
+            artifact: moss-chat-win-x64.exe
+          - target: bun-windows-arm64
+            artifact: moss-chat-win-arm64.exe
+          - target: bun-darwin-x64
+            artifact: moss-chat-macos-x64
+          - target: bun-darwin-arm64
+            artifact: moss-chat-macos-arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: 生成图标
+        run: |
+          pip install --quiet pillow
+          python3 build/make_icons.py
+
+      - name: 交叉编译 ${{ matrix.target }}
+        run: |
+          chmod +x dist 2>/dev/null || mkdir -p dist
+          ARGS="build --compile --minify --target=${{ matrix.target }} --outfile dist/${{ matrix.artifact }}"
+          if [[ "${{ matrix.target }}" == bun-windows-* ]]; then
+            ARGS="$ARGS --windows-icon=build/icons/icon.ico"
+            ARGS="$ARGS --windows-title=MOSS Chat"
+            ARGS="$ARGS --windows-description=本地多配置 AI 对话工具"
+            ARGS="$ARGS --windows-publisher=MOSS Chat"
+            ARGS="$ARGS --windows-hide-console"
+          fi
+          bun $ARGS server.js
+          ls -lh dist/
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 生成校验和
+        run: |
+          cd dist
+          ls -la
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: 发布 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*
+          generate_release_notes: true
+          body: |
+            ## MOSS Chat ${{ github.ref_name }}
+
+            单文件可执行程序，无需安装 Node.js。
+
+            | 平台 | 文件 |
+            |---|---|
+            | Windows x64 | `moss-chat-win-x64.exe` |
+            | Windows ARM64 | `moss-chat-win-arm64.exe` |
+            | Linux x64 | `moss-chat-linux-x64` |
+            | Linux ARM64 | `moss-chat-linux-arm64` |
+            | macOS Intel | `moss-chat-macos-x64` |
+            | macOS Apple Silicon | `moss-chat-macos-arm64` |
+
+            运行后访问 http://127.0.0.1:8787
+
+            **macOS / Linux 需要赋予执行权限：**
+            ```bash
+            chmod +x moss-chat-*
+            ./moss-chat-linux-x64
+            ```
