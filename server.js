@@ -126,6 +126,8 @@ const MOSS_KEY = process.env.MOSS_API_KEY || '';
 const MOYUHUT_KEY = process.env.MOYUHUT_API_KEY || '';
 const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || '';
 const ZHIPU_KEY = process.env.ZHIPU_API_KEY || '';
+const GEMINI_KEY = process.env.GEMINI_API_KEY || '';
+const PROXY_URL = process.env.MOSS_CHAT_PROXY || '';
 
 function defaultConfigs() {
   const base = 'https://api.mosi.cn';
@@ -228,6 +230,32 @@ function defaultConfigs() {
       timeoutMs: 180000,
       contextBudget: 32000,
       note: '智谱 GLM-4.7-Flash，推理模型：思维链会占用 max_tokens（实测一次思考 460 token），建议 max_tokens ≥2048，否则正文为空。支持 prompt 缓存。',
+    }),
+    mk({
+      name: 'Gemini · 3 Flash',
+      model: 'gemini-3-flash-preview',
+      baseUrl: 'https://generativelanguage.googleapis.com',
+      apiKey: GEMINI_KEY,
+      protocol: 'gemini',
+      maxTokens: 8192,
+      concurrency: 3,
+      timeoutMs: 120000,
+      contextBudget: 128000,
+      proxy: PROXY_URL || 'http://127.0.0.1:7890',
+      note: 'Gemini 3 Flash 预览版。需要代理（默认 127.0.0.1:7890），且出口 IP 必须是支持的地区（如美国 DAL 节点）。',
+    }),
+    mk({
+      name: 'Gemini · Flash Latest',
+      model: 'gemini-flash-latest',
+      baseUrl: 'https://generativelanguage.googleapis.com',
+      apiKey: GEMINI_KEY,
+      protocol: 'gemini',
+      maxTokens: 8192,
+      concurrency: 3,
+      timeoutMs: 120000,
+      contextBudget: 128000,
+      proxy: PROXY_URL || 'http://127.0.0.1:7890',
+      note: 'Gemini Flash 最新版（官方别名，自动指向当前可用的 flash 模型）。',
     }),
   ];
   return { activeId: list[0].id, configs: list };
@@ -682,6 +710,295 @@ async function callResponses(cfg, history, signal, handlers) {
   }
 }
 
+/**
+ * Gemini 原生协议
+ * 端点：/v1beta/models/{model}:generateContent 或 :streamGenerateContent?alt=sse
+ */
+async function callGemini(cfg, history, signal, handlers) {
+  const gem = require('./lib/gemini');
+  const stream = cfg.streamMode !== 'nonstream';
+  const url = gem.buildUrl(cfg, stream);
+  const body = gem.buildBody(cfg, history, { tools: cfg.tools });
+
+  const res = await fetchWithProxy(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  }, cfg);
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`上游 HTTP ${res.status}: ${text.slice(0, 600)}`);
+  }
+
+  // 非流式
+  if (!stream) {
+    const j = await res.json();
+    if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+    const r = gem.extractResponse(j);
+    if (r.reasoning) handlers.onReasoning(r.reasoning);
+    if (r.text) handlers.onDelta(r.text);
+    if (r.toolCalls.length) handlers.onToolCalls(r.toolCalls);
+    if (r.usage) handlers.onUsage(r.usage);
+    handlers.onFinish?.(r.finishReason);
+    return;
+  }
+
+  // 流式
+  const decoder = new TextDecoder();
+  let buf = '';
+  for await (const chunk of res.body) {
+    buf += decoder.decode(chunk, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf('\n\n')) >= 0) {
+      const raw = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 2);
+      if (!raw.startsWith('data:')) continue;
+      const payload = raw.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      let j;
+      try {
+        j = JSON.parse(payload);
+      } catch {
+        continue;
+      }
+      if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+      const r = gem.extractResponse(j);
+      if (r.reasoning) handlers.onReasoning(r.reasoning);
+      if (r.text) handlers.onDelta(r.text);
+      if (r.toolCalls.length) handlers.onToolCalls(r.toolCalls);
+      if (r.usage) handlers.onUsage(r.usage);
+      if (r.finishReason && r.finishReason !== 'STOP') handlers.onFinish?.(r.finishReason);
+    }
+  }
+  handlers.onFinish?.('STOP');
+}
+
+/**
+ * 带代理支持的 fetch（手动实现 HTTP/1.1 over TLS）
+ *
+ * 为什么不用 https.request({socket})：
+ *   某些代理的 CONNECT 隧道上，Node 的 https 模块会重复套 TLS 或者
+ *   在流末尾抛 "bad record mac"，导致读到 0 字节。
+ *   用 tls.connect + 手写请求行最稳，且能边收边解析 SSE。
+ */
+function makeChunkDecoder(onData) {
+  let buf = Buffer.alloc(0);
+  return function (chunk) {
+    buf = Buffer.concat([buf, chunk]);
+    for (;;) {
+      const nl = buf.indexOf('\r\n');
+      if (nl < 0) return;
+      const sizeLine = buf.slice(0, nl).toString('utf8').trim();
+      const size = parseInt(sizeLine.split(';')[0], 16);
+      if (isNaN(size)) { buf = Buffer.alloc(0); return; }
+      if (size === 0) { buf = Buffer.alloc(0); return; }
+      if (buf.length < nl + 2 + size + 2) return;
+      const data = buf.slice(nl + 2, nl + 2 + size);
+      buf = buf.slice(nl + 2 + size + 2);
+      onData(data);
+    }
+  };
+}
+
+async function fetchWithProxy(url, opts, cfg) {
+  const proxy = cfg?.proxy || process.env.MOSS_CHAT_PROXY || '';
+  if (!proxy) return fetch(url, opts);
+
+  const httpMod = require('http');
+  const tls = require('tls');
+  const u = new URL(url);
+  const isHttps = u.protocol === 'https:';
+  const host = u.hostname;
+  const port = u.port || (isHttps ? 443 : 80);
+  const p = new URL(proxy);
+
+  return new Promise((resolve, reject) => {
+    const conn = httpMod.request({
+      host: p.hostname,
+      port: p.port || 8080,
+      method: 'CONNECT',
+      path: host + ':' + port,
+      headers: { Host: host + ':' + port },
+    });
+
+    conn.on('connect', (res, rawSocket) => {
+      if (res.statusCode !== 200) {
+        rawSocket.destroy();
+        reject(new Error('代理 CONNECT 失败: ' + res.statusCode));
+        return;
+      }
+
+      const socket = isHttps ? tls.connect({ socket: rawSocket, servername: host }) : rawSocket;
+
+      // TLS 末尾的 bad record mac 是代理的噪音，数据已收完，忽略
+      socket.on('error', (e) => {
+        if (/bad record mac|decryption failed/i.test(e.message)) return;
+        reject(new Error('TLS 失败: ' + e.message));
+      });
+
+      let settled = false;
+      const payloadBuf = opts.body ? Buffer.from(opts.body) : null;
+
+      const headerLines = [];
+      for (const [k, v] of Object.entries(opts.headers || {})) {
+        headerLines.push(k + ': ' + v);
+      }
+      if (payloadBuf) headerLines.push('Content-Length: ' + payloadBuf.length);
+      headerLines.push('Connection: close');
+
+      const reqText =
+        (opts.method || 'GET') + ' ' + u.pathname + u.search + ' HTTP/1.1\r\n' +
+        'Host: ' + host + '\r\n' +
+        headerLines.join('\r\n') + '\r\n\r\n';
+
+      const startWrite = () => {
+        socket.write(reqText);
+        if (payloadBuf) socket.write(payloadBuf);
+      };
+
+      // 流式队列
+      const queue = [];
+      let ended = false;
+      let wake = null;
+      let ferr = null;
+      let status = 0;
+      let headersDone = false;
+      let headBuf = Buffer.alloc(0);
+      let respHeaders = {};
+
+      const push = (c) => {
+        queue.push(c);
+        if (wake) {
+          const w = wake;
+          wake = null;
+          w();
+        }
+      };
+
+      let __chunkDecode = null;
+      socket.on('data', (chunk) => {
+        if (headersDone) {
+          if (__chunkDecode) __chunkDecode(chunk);
+          else push(chunk);
+          return;
+        }
+        headBuf = Buffer.concat([headBuf, chunk]);
+        const idx = headBuf.indexOf('\r\n\r\n');
+        if (idx < 0) return;
+
+        const headText = headBuf.slice(0, idx).toString('utf8');
+        const rest = headBuf.slice(idx + 4);
+        const lines = headText.split('\r\n');
+        const statusLine = lines[0] || '';
+        const m = /HTTP\/\d\.\d (\d{3})/.exec(statusLine);
+        status = m ? Number(m[1]) : 0;
+        respHeaders = {};
+        for (let i = 1; i < lines.length; i++) {
+          const c = lines[i].indexOf(':');
+          if (c < 0) continue;
+          respHeaders[lines[i].slice(0, c).trim().toLowerCase()] = lines[i].slice(c + 1).trim();
+        }
+        headersDone = true;
+        // 处理 chunked transfer-encoding：去掉十六进制长度行和结尾的 0
+        const __chunked = /chunked/i.test(respHeaders['transfer-encoding'] || '');
+        if (__chunked) {
+          const dec = makeChunkDecoder(push);
+          if (rest.length) dec(rest);
+          __chunkDecode = dec;
+          return;
+        }
+        if (rest.length) push(rest);
+
+        if (!settled) {
+          settled = true;
+          resolve({
+            ok: status >= 200 && status < 300,
+            status,
+            headers: { get: (n) => respHeaders[String(n).toLowerCase()] || null },
+            body: {
+              async *[Symbol.asyncIterator]() {
+                for (;;) {
+                  if (queue.length) {
+                    yield queue.shift();
+                    continue;
+                  }
+                  if (ferr) throw ferr;
+                  if (ended) return;
+                  await new Promise((r2) => (wake = r2));
+                }
+              },
+            },
+            async text() {
+              const parts = [];
+              for await (const c of this.body) parts.push(Buffer.from(c));
+              return Buffer.concat(parts).toString('utf8');
+            },
+            async json() {
+              const t = await this.text();
+              return JSON.parse(t);
+            },
+          });
+        }
+      });
+
+      socket.on('end', () => {
+        ended = true;
+        if (wake) {
+          const w = wake;
+          wake = null;
+          w();
+        }
+        if (!settled) {
+          settled = true;
+          reject(new Error('连接提前关闭（未收到响应头）'));
+        }
+      });
+
+      socket.on('close', () => {
+        ended = true;
+        if (wake) {
+          const w = wake;
+          wake = null;
+          w();
+        }
+      });
+
+      if (opts.signal) {
+        opts.signal.addEventListener('abort', () => {
+          try {
+            socket.destroy();
+          } catch {}
+          if (!settled) {
+            settled = true;
+            reject(new Error('请求超时或被中止'));
+          }
+          ended = true;
+          if (wake) {
+            const w = wake;
+            wake = null;
+            w();
+          }
+        });
+      }
+
+      if (isHttps) {
+        socket.once('secureConnect', startWrite);
+      } else {
+        startWrite();
+      }
+    });
+
+    conn.on('error', (e) => reject(new Error('代理连接失败: ' + e.message)));
+    conn.setTimeout(30000, () => {
+      conn.destroy();
+      reject(new Error('代理连接超时'));
+    });
+    conn.end();
+  });
+}
+
 async function callAnthropic(cfg, history, signal, handlers) {
   const url = apiUrl(cfg.baseUrl, '/messages');
   const messages = [];
@@ -753,6 +1070,7 @@ const PROTOCOLS = {
   'openai-chat': callOpenAIChat,
   'openai-responses': callResponses,
   'anthropic-messages': callAnthropic,
+  gemini: callGemini,
 };
 
 /**
