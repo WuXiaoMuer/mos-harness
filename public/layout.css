@@ -44,26 +44,32 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 32px;
+  /* 不设固定高度，让内容自然撑开，避免压住输入框 */
+  min-height: 34px;
   border: none;
   background: none;
+  flex-wrap: nowrap;
+  overflow: visible;
 }
 
-/* ── 模型选择：醒目下拉 ── */
+/* 模型选择：醒目下拉（两行文字） */
 .model-pick {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 9px 4px 8px;
+  padding: 5px 9px 5px 8px;
   border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--bg-3);
   color: var(--text-2);
   cursor: pointer;
   max-width: 300px;
+  min-width: 0;
   transition: background .14s, border-color .14s;
   font-family: var(--font-ui);
   text-align: left;
+  line-height: 1.2;
+  flex: 0 1 auto;
 }
 .model-pick:hover {
   background: var(--bg-4);
@@ -314,4 +320,22 @@
   .composer-top .quick-phrases { justify-content: flex-start; }
   .model-pick { max-width: 190px; }
   .mp-sub { display: none; }
+}
+
+
+/* 防止内容遮挡输入框：composer 整体上下留白，子元素不溢出 */
+.composer {
+  padding-bottom: 6px;
+}
+.composer-box {
+  position: relative;
+  z-index: 2;
+}
+.composer-bar,
+.composer-top {
+  position: relative;
+  z-index: 1;
+}
+.mp-body {
+  overflow: hidden;
 }

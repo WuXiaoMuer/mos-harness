@@ -10,6 +10,16 @@ const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
 
+// Windows 控制台默认 GBK，中文会乱码；切成 UTF-8
+try {
+  if (process.platform === 'win32' && process.stdout.isTTY) {
+    require('child_process').execSync('chcp 65001', { stdio: 'ignore' });
+    process.stdout.write('', 'utf8');
+  }
+} catch {
+  /* 非交互环境忽略 */
+}
+
 // 核心能力模块
 const ctxlib = require('./lib/context');
 const memlib = require('./lib/memory');
@@ -113,6 +123,8 @@ async function writeJson(file, data) {
 // API Key 一律从环境变量读取，源码与仓库中不出现任何真实密钥。
 const MOSS_KEY = process.env.MOSS_API_KEY || '';
 const MOYUHUT_KEY = process.env.MOYUHUT_API_KEY || '';
+const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || '';
+const ZHIPU_KEY = process.env.ZHIPU_API_KEY || '';
 
 function defaultConfigs() {
   const base = 'https://api.mosi.cn';
@@ -169,6 +181,52 @@ function defaultConfigs() {
       usable: false,
       note: '实时视频理解，只能走 WebSocket：wss://api.mosi.cn/v1/realtime?model=moss-vl-realtime-1.0。本对话工具不支持，仅作占位说明。限时免费。',
       isDefault: true,
+    }),
+    mk({
+      name: 'OpenRouter · 免费路由',
+      model: 'openrouter/free',
+      baseUrl: 'https://openrouter.ai/api',
+      apiKey: OPENROUTER_KEY,
+      protocol: 'openai-chat',
+      maxTokens: 8192,
+      concurrency: 2,
+      timeoutMs: 180000,
+      contextBudget: 60000,
+      note: 'OpenRouter 自动路由到可用免费模型（每次可能不同）。实测可路由到 recursive/flint-v1.0:free 等。',
+    }),
+    mk({
+      name: 'OpenRouter · Nemotron 3.5 Super VL',
+      model: 'nvidia/nemotron-3.5-super-vl:free',
+      baseUrl: 'https://openrouter.ai/api',
+      apiKey: OPENROUTER_KEY,
+      protocol: 'openai-chat',
+      maxTokens: 8192,
+      concurrency: 2,
+      contextBudget: 60000,
+      note: 'NVIDIA 多模态免费模型，支持图片输入。',
+    }),
+    mk({
+      name: 'OpenRouter · Particle 1',
+      model: 'particle-ai/particle-1:free',
+      baseUrl: 'https://openrouter.ai/api',
+      apiKey: OPENROUTER_KEY,
+      protocol: 'openai-chat',
+      maxTokens: 8192,
+      concurrency: 2,
+      contextBudget: 60000,
+      note: 'Particle AI 免费模型。',
+    }),
+    mk({
+      name: 'GLM-4.7-Flash · 智谱免费',
+      model: 'glm-4.7-flash',
+      baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+      apiKey: ZHIPU_KEY,
+      protocol: 'openai-chat',
+      maxTokens: 8192,
+      concurrency: 3,
+      timeoutMs: 180000,
+      contextBudget: 32000,
+      note: '智谱 GLM-4.7-Flash，推理模型：思维链会占用 max_tokens（实测一次思考 460 token），建议 max_tokens ≥2048，否则正文为空。支持 prompt 缓存。',
     }),
   ];
   return { activeId: list[0].id, configs: list };
@@ -2333,12 +2391,41 @@ const server = http.createServer(async (req, res) => {
 (async () => {
   await fsp.mkdir(CHAT_DIR, { recursive: true });
   await loadConfigs();
-  if (process.argv.includes('--open')) {
+
+  // 端口占用：友好提示而不是崩溃
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error('');
+      console.error(`  ✗ 端口 ${PORT} 已被占用`);
+      console.error('');
+      console.error('  可能原因：');
+      console.error('    1. 已经有一个 MOSS Chat 在运行');
+      console.error('    2. 其他程序占用了这个端口');
+      console.error('');
+      console.error('  解决办法：');
+      console.error(`    · 换个端口：  set PORT=9000 && node server.js`);
+      console.error(`    · 或先停止：  stop.bat`);
+      console.error(`    · 或手动查：  netstat -ano | findstr :${PORT}`);
+      console.error('');
+      process.exit(2);
+    }
+    // 其他错误照常抛出
+    console.error('  服务启动失败:', err.message);
+    process.exit(1);
+  });
+
+  const openBrowser = () => {
+    if (!process.argv.includes('--open')) return;
     const { exec } = require('child_process');
-    setTimeout(() => {
-      exec(`start "" "http://${HOST}:${PORT}"`, () => {});
-    }, 600);
-  }
+    const cmd =
+      process.platform === 'win32'
+        ? `start "" "http://${HOST}:${PORT}"`
+        : process.platform === 'darwin'
+          ? `open "http://${HOST}:${PORT}"`
+          : `xdg-open "http://${HOST}:${PORT}"`;
+    setTimeout(() => exec(cmd, () => {}), 600);
+  };
+
   server.listen(PORT, HOST, () => {
     console.log('');
     console.log('  ╭──────────────────────────────────────────╮');
@@ -2350,5 +2437,6 @@ const server = http.createServer(async (req, res) => {
     console.log('');
     console.log('   Ctrl+C 退出');
     console.log('');
+    openBrowser();
   });
 })();

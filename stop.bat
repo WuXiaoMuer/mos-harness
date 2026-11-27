@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 title MOSS Chat - Stop
 cd /d "%~dp0"
 
