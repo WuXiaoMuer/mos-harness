@@ -27,6 +27,7 @@ const statslib = require('./lib/stats');
 const toolslib = require('./lib/tools');
 const docslib = require('./lib/docs');
 const { TaskTrace, saveTask, extractFiles } = require('./lib/tasks');
+const retrylib = require('./lib/retry');
 const { createHarness } = require('./lib/harness');
 const { callModel: harnessCallModel } = require('./lib/modelcall');
 
@@ -1825,7 +1826,7 @@ async function handleChatStream(req, res) {
   }
 
   const st = await loadConfigs();
-  const cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
+  let cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
   if (!cfg) return sendJson(res, 400, { ok: false, error: '没有可用配置' });
   if (cfg.usable === false || cfg.protocol === 'realtime') {
     return sendJson(res, 400, {
@@ -2048,7 +2049,7 @@ async function handleChatStream(req, res) {
     }
 
     if (injected.length) sysParts.push(injected.join('\n\n---\n\n'));
-    const effectiveCfg = { ...cfg };
+    let effectiveCfg = { ...cfg };
     effectiveCfg.systemPrompt = sysParts.length
       ? sysParts.join('\n\n')
       : '你是一个有帮助的助手。';
@@ -2111,7 +2112,93 @@ async function handleChatStream(req, res) {
     };
 
     try {
-      await PROTOCOLS[cfg.protocol](effectiveCfg, sendHistory, controller.signal, handlers);
+      // ── 自动降级：429/402/5xx 时换可用配置重试 ──
+      let activeCfg = cfg;
+      let activeEffective = effectiveCfg;
+      const tried = new Set([`${cfg.baseUrl}|${cfg.model}`]);
+      const switchLog = [];
+      const MAX_SWITCH = 3;
+
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await PROTOCOLS[activeCfg.protocol](activeEffective, sendHistory, controller.signal, handlers);
+          if (attempt > 0) {
+            emit({
+              type: 'auto_switched',
+              to: activeCfg.name,
+              from: cfg.name,
+              attempts: attempt,
+              chain: switchLog,
+            });
+          }
+          break; // 成功
+        } catch (err) {
+          if (clientGone) throw err;
+
+          const info = retrylib.classify(err);
+          const canSwitch = info.switchable && attempt < MAX_SWITCH;
+
+          if (!canSwitch) {
+            // 不能切换，抛出带友好信息的错误
+            const triedNames = [cfg.name, ...switchLog.map((s) => s.to)].join(' → ');
+            const e = new Error(
+              info.kind === 'rate_limit'
+                ? `所有可用模型都在限流（429）。\n已尝试：${triedNames}\n请稍后重试，或手动切换到其他模型。`
+                : info.kind === 'no_credit'
+                  ? `所有可用模型都余额不足（402）。\n已尝试：${triedNames}\n请更换 API Key 或充值。\n\n原始错误：${String(err.message).slice(0, 200)}`
+                  : info.kind === 'auth'
+                    ? `API Key 无效或无权限（401/403）。\n请检查「${activeCfg.name}」的 Key。`
+                    : err.message
+            );
+            throw e;
+          }
+
+          // 挑一个还没试过的替代配置
+          const allCfg = (await loadConfigs()).configs;
+          const alt = retrylib.pickAlternative(allCfg, activeCfg, tried);
+
+          if (!alt) {
+            const triedNames = [cfg.name, ...switchLog.map((s) => s.to)].join(' → ');
+            throw new Error(
+              `${info.userMessage}\n已尝试：${triedNames}\n没有其他可用模型可以自动切换。\n\n原始错误：${String(err.message).slice(0, 250)}`
+            );
+          }
+
+          tried.add(`${alt.baseUrl}|${alt.model}`);
+          switchLog.push({ from: activeCfg.name, to: alt.name, reason: info.kind });
+          emit({
+            type: 'auto_switch',
+            reason: info.kind,
+            from: activeCfg.name,
+            to: alt.name,
+            message: info.userMessage,
+            step: attempt + 1,
+            maxStep: MAX_SWITCH,
+          });
+
+          // 等待（限流需要退避）
+          if (info.waitMs) {
+            emit({ type: 'progress', percent: 8, status: 'running', steps: 1 });
+            await retrylib.sleep(info.waitMs);
+          }
+
+          activeCfg = alt;
+          activeEffective = { ...alt };
+          // 重新组装 system prompt（保持原样）
+          activeEffective.systemPrompt = effectiveCfg.systemPrompt;
+          activeEffective.tools = effectiveCfg.tools;
+          // 重置流式累积
+          assistantText = '';
+          reasoning = '';
+          pendingToolCalls.length = 0;
+        }
+      }
+
+      // 后续工具循环用实际成功的配置
+      if (activeCfg.id !== cfg.id) {
+        cfg = activeCfg;
+        effectiveCfg = activeEffective;
+      }
 
       // ── 工具调用循环（仅 openai-chat 支持）──
       while (
