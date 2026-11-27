@@ -426,6 +426,87 @@ function apiUrl(baseUrl, endpoint) {
 }
 
 // ───────────────────────── 上游调用 ─────────────────────────
+/**
+ * 清洗消息序列，确保符合 OpenAI 工具调用协议：
+ *   1. role:'tool' 消息必须带非空 tool_call_id
+ *   2. 每个 tool 消息必须能对应到前面 assistant.tool_calls 里的某个 id
+ *   3. assistant.tool_calls 里每个 id 都必须有对应的 tool 响应（否则上游可能拒绝）
+ *   4. 残缺的 tool_call（没有 id 或没有 name）直接丢弃
+ */
+function sanitizeToolMessages(messages) {
+  const out = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+
+    // 工具消息：必须有合法 id，且前面出现过
+    if (m.role === 'tool') {
+      const id = m.tool_call_id;
+      if (!id || typeof id !== 'string' || !id.trim()) continue; // 丢弃残缺
+      const hasOwner = out.some(
+        (x) => x.role === 'assistant' && Array.isArray(x.tool_calls) && x.tool_calls.some((tc) => tc.id === id)
+      );
+      if (!hasOwner) continue; // 孤立响应，丢弃
+      out.push({ role: 'tool', tool_call_id: id, content: m.content == null ? '' : String(m.content) });
+      continue;
+    }
+
+    // assistant 带工具调用：清洗每个调用的 id/name
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length) {
+      const cleaned = m.tool_calls
+        .filter((tc) => tc && tc.id && typeof tc.id === 'string' && tc.id.trim())
+        .map((tc) => ({
+          id: tc.id,
+          type: 'function',
+          function: {
+            name: tc.function?.name || tc.name || '',
+            arguments:
+              typeof tc.function?.arguments === 'string'
+                ? tc.function.arguments
+                : JSON.stringify(tc.function?.arguments ?? tc.arguments ?? {}),
+          },
+        }))
+        .filter((tc) => tc.function.name);
+
+      if (!cleaned.length) {
+        // 没有合法调用的 assistant 消息降级为普通文本
+        const c = m.content == null ? '' : String(m.content);
+        if (c.trim()) out.push({ role: 'assistant', content: c });
+        continue;
+      }
+      out.push({ role: 'assistant', content: m.content == null ? '' : String(m.content), tool_calls: cleaned });
+      continue;
+    }
+
+    out.push(m);
+  }
+
+  // 清理：某些上游要求 tool_calls 必须有响应，否则报错
+  // 若 assistant 的某个 tool_call 后面没有对应 tool 消息，补一条占位说明
+  const final = [];
+  for (let i = 0; i < out.length; i++) {
+    const m = out[i];
+    final.push(m);
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls)) {
+      for (const tc of m.tool_calls) {
+        // 检查后面紧跟的消息里有没有对应响应
+        let found = false;
+        for (let k = i + 1; k < out.length; k++) {
+          if (out[k].role === 'assistant') break;
+          if (out[k].role === 'tool' && out[k].tool_call_id === tc.id) {
+            found = true;
+            break;
+          }
+        }
+        if (!found) {
+          final.push({ role: 'tool', tool_call_id: tc.id, content: '（该调用未执行或已中断）' });
+        }
+      }
+    }
+  }
+
+  return final;
+}
+
 function buildOpenAIMessages(systemPrompt, history) {
   const out = [];
   if (systemPrompt && systemPrompt.trim()) {
@@ -442,6 +523,9 @@ function buildOpenAIMessages(systemPrompt, history) {
       }
       if (parts.length === 0) continue;
       out.push({ role: 'user', content: parts });
+    } else if (m.role === 'tool' || (m.role === 'assistant' && m.tool_calls)) {
+      // 工具相关消息交给 sanitize 处理
+      out.push(m);
     } else {
       const c = m.content == null ? '' : String(m.content);
       // 空白的助手消息会被部分模型拒绝，跳过
@@ -449,7 +533,7 @@ function buildOpenAIMessages(systemPrompt, history) {
       out.push({ role: m.role, content: c });
     }
   }
-  return out;
+  return sanitizeToolMessages(out);
 }
 
 async function callOpenAIChat(cfg, history, signal, handlers) {
@@ -670,6 +754,47 @@ const PROTOCOLS = {
   'openai-responses': callResponses,
   'anthropic-messages': callAnthropic,
 };
+
+/**
+ * 带自动降级的原始消息调用（工具循环用）
+ * 429/402/5xx 时换模型重试，避免整轮对话因单个模型限流而失败
+ */
+async function callWithFallback(cfg, messages, signal, handlers, opts) {
+  const { emit, loadConfigs, tried, switchLog, maxSwitch = 3 } = opts;
+  let activeCfg = cfg;
+
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await callWithRawMessages(activeCfg, messages, signal, handlers);
+    } catch (err) {
+      const info = retrylib.classify(err);
+      if (!info.switchable || attempt >= maxSwitch) throw err;
+
+      const allCfg = (await loadConfigs()).configs;
+      const alt = retrylib.pickAlternative(allCfg, activeCfg, tried);
+      if (!alt) throw err;
+
+      tried.add(`${alt.baseUrl}|${alt.model}`);
+      switchLog.push({ from: activeCfg.name, to: alt.name, reason: info.kind });
+      emit({
+        type: 'auto_switch',
+        reason: info.kind,
+        from: activeCfg.name,
+        to: alt.name,
+        message: info.userMessage,
+        step: attempt + 1,
+        maxStep: maxSwitch,
+        inToolLoop: true,
+      });
+
+      if (info.waitMs) await retrylib.sleep(info.waitMs);
+
+      // 换模型时把消息里的 model 相关字段保持中性
+      activeCfg = alt;
+      handlers.__switchTo?.(alt);
+    }
+  }
+}
 
 /**
  * 直接以完整 messages 数组调用 OpenAI 兼容接口（用于工具结果回传）。
@@ -2082,6 +2207,7 @@ async function handleChatStream(req, res) {
     }
 
     const pendingToolCalls = [];
+    const toolAccMap = new Map(); // 流式工具调用分片累积（按 index）
     const collectedResults = []; // 最近一轮工具结果，供兜底总结使用
     const MAX_TOOL_ROUNDS = 5;
 
@@ -2107,7 +2233,36 @@ async function handleChatStream(req, res) {
         emit({ type: 'usage', usage: u });
       },
       onToolCalls: (tc) => {
-        pendingToolCalls.push(...tc);
+        // 流式 tool_calls 是分片下发的：首片带 id/name，后续片只有 index+arguments
+        // 必须按 index 累积合并，否则会产生没有 id 的残缺调用（上游报 400
+        // "tool messages must include a non-empty string tool_call_id"）
+        for (const piece of tc) {
+          const idx = piece.index ?? 0;
+          let cur = toolAccMap.get(idx);
+          if (!cur) {
+            cur = { id: '', type: 'function', function: { name: '', arguments: '' } };
+            toolAccMap.set(idx, cur);
+          }
+          if (piece.id) cur.id = piece.id;
+          if (piece.type) cur.type = piece.type;
+          const fn = piece.function || {};
+          if (fn.name) cur.function.name += fn.name;
+          if (fn.arguments) cur.function.arguments += fn.arguments;
+        }
+      },
+      onFinish: () => {
+        // 流结束：把累积的调用按 index 排序，补齐缺失 id，交给工具循环
+        if (!toolAccMap.size) return;
+        const merged = [...toolAccMap.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([, v], i) => ({
+            id: v.id || `call_${Date.now().toString(36)}${i}`,
+            type: 'function',
+            function: { name: v.function.name, arguments: v.function.arguments || '{}' },
+          }))
+          .filter((c) => c.function.name);
+        if (merged.length) pendingToolCalls.push(...merged);
+        toolAccMap.clear();
       },
     };
 
@@ -2191,6 +2346,7 @@ async function handleChatStream(req, res) {
           assistantText = '';
           reasoning = '';
           pendingToolCalls.length = 0;
+          toolAccMap.clear();
         }
       }
 
@@ -2319,7 +2475,14 @@ async function handleChatStream(req, res) {
         ];
 
         // 必须传 effectiveCfg（含 tools），不能用原始 cfg
-        await callWithRawMessages(effectiveCfg, followUp, controller.signal, handlers);
+        // 工具循环内的调用同样要降级：429/402 时换模型，否则整轮失败
+        await callWithFallback(effectiveCfg, followUp, controller.signal, handlers, {
+          emit,
+          loadConfigs,
+          tried,
+          switchLog,
+          maxSwitch: MAX_SWITCH,
+        });
       }
 
       // 兜底：工具跑完了但模型没给任何正文，不能静默留白
