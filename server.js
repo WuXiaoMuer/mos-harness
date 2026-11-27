@@ -28,6 +28,7 @@ const toolslib = require('./lib/tools');
 const docslib = require('./lib/docs');
 const { TaskTrace, saveTask, extractFiles } = require('./lib/tasks');
 const retrylib = require('./lib/retry');
+const { GenericProxy } = require('./lib/netproxy');
 const { createHarness } = require('./lib/harness');
 const { callModel: harnessCallModel } = require('./lib/modelcall');
 
@@ -99,6 +100,13 @@ const HARNESS = createHarness({
   callModel: (cfg, messages, opts) => harnessCallModel(cfg, messages, opts),
 });
 const { registry: TOOL_REG, hooks: HOOKS, approval: APPROVAL, agent: AGENT } = HARNESS;
+
+// 网络代理节点管理（Gemini 这类需要特定地区的服务用）
+const PROXY = new GenericProxy({
+  proxyPort: Number(process.env.PROXY_PORT) || 7890,
+  port: Number(process.env.PROXY_API_PORT) || 9097,
+  secret: process.env.PROXY_SECRET || '',
+});
 
 // 让 toolslib.callTool 能执行 registry 里的插件工具
 toolslib.attachRegistry(TOOL_REG, WORKSPACE);
@@ -242,7 +250,8 @@ function defaultConfigs() {
       timeoutMs: 120000,
       contextBudget: 128000,
       proxy: PROXY_URL || 'http://127.0.0.1:7890',
-      note: 'Gemini 3 Flash 预览版。需要代理（默认 127.0.0.1:7890），且出口 IP 必须是支持的地区（如美国 DAL 节点）。',
+      autoNode: true,
+      note: 'Gemini 3 Flash 预览版。需要代理，出口 IP 须为支持地区。。',
     }),
     mk({
       name: 'Gemini · Flash Latest',
@@ -255,6 +264,7 @@ function defaultConfigs() {
       timeoutMs: 120000,
       contextBudget: 128000,
       proxy: PROXY_URL || 'http://127.0.0.1:7890',
+      autoNode: true,
       note: 'Gemini Flash 最新版（官方别名，自动指向当前可用的 flash 模型）。',
     }),
   ];
@@ -716,20 +726,68 @@ async function callResponses(cfg, history, signal, handlers) {
  */
 async function callGemini(cfg, history, signal, handlers) {
   const gem = require('./lib/gemini');
+
+  // Gemini 对出口地区极敏感：先用 代理 确保当前节点可用
+  if (cfg.proxy && cfg.autoNode !== false) {
+    try {
+      const ready = await PROXY.ensureGood();
+      if (!ready.ok) {
+        throw new Error(
+          '代理节点不可用：' + ready.error +
+          '\n请检查代理是否运行，或手动切换节点。' +
+          '\n当前节点：' + (ready.current || '未知')
+        );
+      }
+      handlers.onNotice?.({ type: 'proxy_node', node: ready.node, cached: ready.cached });
+    } catch (e) {
+      if (/代理节点不可用/.test(e.message)) throw e;
+      // 代理 管理失败不阻断（可能用户自己配了别的代理）
+    }
+  }
+
   const stream = cfg.streamMode !== 'nonstream';
   const url = gem.buildUrl(cfg, stream);
   const body = gem.buildBody(cfg, history, { tools: cfg.tools });
 
-  const res = await fetchWithProxy(url, {
+  const doCall = () => fetchWithProxy(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     signal,
   }, cfg);
 
+  let res;
+  try {
+    res = await doCall();
+  } catch (e) {
+    if (cfg.proxy && cfg.autoNode !== false) {
+      const fo = await PROXY.failover();
+      if (fo.ok) {
+        handlers.onNotice?.({ type: 'proxy_failover', from: fo.from, to: fo.node });
+        res = await doCall();
+      } else throw e;
+    } else throw e;
+  }
+
+  // 地区被拒：换节点重试
+  if (res.status === 400 && cfg.proxy && cfg.autoNode !== false) {
+    const txt = await res.text().catch(() => '');
+    if (/not supported|FAILED_PRECONDITION/i.test(txt)) {
+      const fo = await PROXY.failover();
+      if (fo.ok) {
+        handlers.onNotice?.({ type: 'proxy_failover', from: fo.from, to: fo.node, reason: '地区不支持' });
+        res = await doCall();
+      } else {
+        throw new Error('Gemini 地区受限，且没有其他可用节点。请在代理工具里手动切换节点。');
+      }
+    } else {
+      throw new Error('上游 HTTP 400: ' + txt.slice(0, 400));
+    }
+  }
+
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`上游 HTTP ${res.status}: ${text.slice(0, 600)}`);
+    throw new Error('上游 HTTP ' + res.status + ': ' + text.slice(0, 600));
   }
 
   // 非流式
@@ -1766,6 +1824,44 @@ async function handleHarnessRun(req, res) {
   }
   if (!res.writableEnded) res.end();
 }
+
+  // ═════════ 网络代理节点管理 ═════════
+  if (p === '/api/proxy/status' && method === 'GET') {
+    const ok = await PROXY.available();
+    const cur = ok ? await PROXY.current() : null;
+    const group = ok ? await PROXY.findGroup() : null;
+    return sendJson(res, 200, {
+      ok, available: ok, group, current: cur,
+      proxyUrl: PROXY.proxyUrl,
+      goodNodes: PROXY.goodNodes || [],
+      lastProbe: PROXY.lastProbe || null,
+    });
+  }
+
+  if (p === '/api/proxy/probe' && method === 'POST') {
+    try {
+      const good = await PROXY.probeAll();
+      return sendJson(res, 200, { ok: true, nodes: good, count: good.length });
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: e.message });
+    }
+  }
+
+  if (p === '/api/proxy/ensure' && method === 'POST') {
+    try {
+      const r = await PROXY.ensureGood();
+      return sendJson(res, r.ok ? 200 : 503, r);
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: e.message });
+    }
+  }
+
+  if (p === '/api/proxy/switch' && method === 'POST') {
+    const body = await readBody(req);
+    if (!body.node) return sendJson(res, 400, { ok: false, error: '缺少 node' });
+    const r = await PROXY.switchTo(body.node);
+    return sendJson(res, r.ok ? 200 : 500, r);
+  }
 
 // ═════════ Agent Harness API ═════════
   // 工具清单
