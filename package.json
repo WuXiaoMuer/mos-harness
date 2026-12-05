@@ -12,6 +12,7 @@
     "test:unit": "node test-lib.js && node test-toolmsg.js && node test-gemini.js && node test-netproxy.js && node test-harness.js && node test-executor.js && node test-guard.js && node test-auth.js && node test-embeddings.js && node test-agents.js && node test-federation.js",
     "test:e2e": "node test-auth-e2e.js && node test-guard-e2e.js && node test-admin-ui.js",
     "test:all": "npm run test:unit && node test-harness-e2e.js",
+    "audit:secrets": "node build/audit-secrets.js",
     "icons": "python build/make_icons.py",
     "build": "node build/build.js",
     "build:all": "node build/build.js --all"
