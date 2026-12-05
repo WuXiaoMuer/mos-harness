@@ -1,0 +1,359 @@
+/* ═══════════════════════════════════════════════════════
+   领航员 · UEE 皮肤层（仅 moss-uee 生效）
+   设计语言：
+   · 机械缝隙：面板之间 1px 冷灰蓝线 + 内凹阴影
+   · 切角：关键容器用 clip-path 做直角切角（仪表风）
+   · 电路：侧栏/输入框背景叠加极淡的电路走线纹理
+   · 仪表字体：等宽数字、字距拉开、全大写标签
+   ═══════════════════════════════════════════════════════ */
+
+[data-theme='moss-uee'] body {
+  background:
+    /* 顶角淡琥珀辉光：仪表台环境光 */
+    radial-gradient(1200px 500px at 80% -10%, rgba(232, 163, 61, 0.06), transparent 60%),
+    radial-gradient(900px 400px at -10% 110%, rgba(92, 200, 255, 0.05), transparent 60%),
+    var(--bg);
+}
+
+/* ── 全局：面板用机械缝隙分隔，而非圆角卡片 ── */
+[data-theme='moss-uee'] .sidebar,
+[data-theme='moss-uee'] .topbar {
+  border-radius: 0;
+  background: linear-gradient(180deg, var(--bg-2), var(--bg));
+}
+[data-theme='moss-uee'] .sidebar {
+  border-right: 1px solid var(--line);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.025);
+}
+[data-theme='moss-uee'] .topbar {
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.025);
+}
+
+/* ── MOSS 图标：规整几何环形（代码绘制）── */
+[data-theme='moss-uee'] .brand {
+  gap: 11px;
+  padding: 6px 6px 10px;
+}
+[data-theme='moss-uee'] .brand-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: none;
+  box-shadow: none;
+  position: relative;
+  border: 1.5px solid var(--accent);
+  /* 内环：同心 */
+}
+[data-theme='moss-uee'] .brand-dot::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+/* 核心：琥珀点 */
+[data-theme='moss-uee'] .brand-dot::after {
+  content: '';
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 6px; height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--uee-glow), 0 0 22px var(--uee-glow);
+  animation: uee-core 3.2s ease-in-out infinite;
+}
+@keyframes uee-core {
+  0%, 100% { opacity: .85; transform: scale(1); }
+  50%      { opacity: 1;   transform: scale(1.18); }
+}
+/* 外圈刻度：叠在 border 外侧 */
+[data-theme='moss-uee'] .brand-dot {
+  background: none;
+}
+
+[data-theme='moss-uee'] .brand-text {
+  font-family: var(--font-ui);
+  font-weight: 600;
+  letter-spacing: 1.2px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+/* ── 按钮：切角 + 机械按压感 ── */
+[data-theme='moss-uee'] .btn {
+  border-radius: 2px;
+  letter-spacing: .4px;
+  text-transform: none;
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  transition: background .12s, box-shadow .12s, transform .08s;
+}
+[data-theme='moss-uee'] .btn:active { transform: translateY(1px); }
+[data-theme='moss-uee'] .btn-primary {
+  background: linear-gradient(180deg, var(--accent-2), var(--accent));
+  color: #0a0c10;
+  font-weight: 700;
+  box-shadow: 0 0 0 1px rgba(232, 163, 61, .5), 0 0 18px rgba(232, 163, 61, .18);
+}
+[data-theme='moss-uee'] .btn-primary:hover {
+  box-shadow: 0 0 0 1px var(--accent), 0 0 26px rgba(232, 163, 61, .35);
+}
+
+/* ── 输入框：电路缝隙边框 ── */
+[data-theme='moss-uee'] .composer-box {
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .012), transparent 40%),
+    var(--bg-2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .03),
+    inset 0 0 0 1px rgba(0, 0, 0, .35);
+}
+[data-theme='moss-uee'] .composer-box:focus-within {
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .03),
+    0 0 0 1px rgba(232, 163, 61, .35),
+    0 0 22px rgba(232, 163, 61, .12);
+}
+/* 输入框四角的"螺丝孔"装饰 */
+[data-theme='moss-uee'] .composer { position: relative; }
+[data-theme='moss-uee'] .composer-box::before,
+[data-theme='moss-uee'] .composer-box::after {
+  content: '';
+  position: absolute;
+  width: 5px; height: 5px;
+  border-radius: 50%;
+  background: var(--bg-4);
+  border: 1px solid var(--line);
+  top: -3px;
+}
+[data-theme='moss-uee'] .composer-box::before { left: 10px; }
+[data-theme='moss-uee'] .composer-box::after  { right: 10px; }
+
+/* ── 消息气泡：硬边 + 左侧仪表条 ── */
+[data-theme='moss-uee'] .msg .bubble,
+[data-theme='moss-uee'] .ai-bubble,
+[data-theme='moss-uee'] .msg-ai .bubble {
+  border-radius: 2px;
+}
+[data-theme='moss-uee'] .msg-ai .bubble {
+  border-left: 2px solid var(--accent);
+  padding-left: calc(var(--pad, 14px) + 0px);
+}
+[data-theme='moss-uee'] .msg-user .bubble {
+  border-right: 2px solid var(--purple);
+  border-radius: 2px;
+}
+
+/* ── 代码块：仪表屏幕感 ── */
+[data-theme='moss-uee'] .code-block,
+[data-theme='moss-uee'] pre {
+  border-radius: 2px;
+  border: 1px solid var(--line);
+  background:
+    repeating-linear-gradient(0deg, transparent 0 23px, rgba(255, 255, 255, .012) 23px 24px),
+    var(--code-bg);
+}
+[data-theme='moss-uee'] .code-head {
+  background: var(--code-head);
+  border-bottom: 1px solid var(--line);
+  letter-spacing: 1px;
+}
+[data-theme='moss-uee'] .code-lang {
+  color: var(--accent);
+  font-family: var(--mono);
+  text-transform: uppercase;
+}
+
+/* ── 侧栏：极淡电路走线纹理 ── */
+[data-theme='moss-uee'] .sidebar {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--line-soft) 45%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--line-soft) 45%, transparent) 1px, transparent 1px);
+  background-size: 56px 56px;
+  background-position: -1px -1px;
+  background-blend-mode: normal;
+  background-color: var(--bg-2);
+}
+[data-theme='moss-uee'] .sidebar > * { position: relative; z-index: 1; }
+
+/* ── 状态点 / 指示灯 ── */
+[data-theme='moss-uee'] .dot,
+[data-theme='moss-uee'] #statusDot {
+  border-radius: 50%;
+  box-shadow: 0 0 8px currentColor;
+}
+[data-theme='moss-uee'] .mp-dot {
+  width: 6px; height: 6px;
+  box-shadow: 0 0 8px currentColor;
+}
+
+/* ── 标签 / chip：全大写等宽 ── */
+[data-theme='moss-uee'] .chip,
+[data-theme='moss-uee'] .pv-kind,
+[data-theme='moss-uee'] .msg-status {
+  font-family: var(--mono);
+  letter-spacing: .6px;
+  text-transform: uppercase;
+  border-radius: 2px;
+}
+[data-theme='moss-uee'] .chip { border-radius: 2px; }
+
+/* ── 模型选择：切角 ── */
+[data-theme='moss-uee'] .model-pick {
+  border-radius: 2px;
+  letter-spacing: .5px;
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+}
+
+/* ── 顶栏标题：拉开字距 ── */
+[data-theme='moss-uee'] .topbar-title {
+  letter-spacing: 1.5px;
+  font-family: var(--font-ui);
+}
+
+/* ── 滚动条：细金属条 ── */
+[data-theme='moss-uee'] ::-webkit-scrollbar { width: 6px; height: 6px; }
+[data-theme='moss-uee'] ::-webkit-scrollbar-track { background: transparent; }
+[data-theme='moss-uee'] ::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 0;
+}
+[data-theme='moss-uee'] ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+
+/* ── 欢迎页：大字标题 + 扫描线 ── */
+[data-theme='moss-uee'] .welcome h1 {
+  font-family: var(--font-ui);
+  letter-spacing: 6px;
+  text-transform: uppercase;
+  color: var(--text);
+  position: relative;
+  display: block;
+  width: fit-content;
+  margin-left: auto;
+  margin-right: auto;
+}
+[data-theme='moss-uee'] .welcome h1::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; bottom: -8px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--accent), transparent);
+}
+[data-theme='moss-uee'] .welcome {
+  position: relative;
+}
+[data-theme='moss-uee'] .welcome::before {
+  content: '';
+  position: absolute;
+  inset: -40px;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, transparent 0 3px, rgba(255, 255, 255, .006) 3px 4px);
+  opacity: .5;
+}
+
+/* ── 侧栏 tab：仪表指示灯风格 ── */
+[data-theme='moss-uee'] .side-tab {
+  border-radius: 2px;
+  font-family: var(--mono);
+  letter-spacing: 1px;
+  font-size: 11px;
+}
+[data-theme='moss-uee'] .side-tab.active {
+  background: var(--bg-4);
+  color: var(--accent);
+  box-shadow: inset 0 -1px 0 var(--accent);
+}
+
+/* ── 减少动效偏好 ── */
+@media (prefers-reduced-motion: reduce) {
+  [data-theme='moss-uee'] .brand-dot::after { animation: none; }
+}
+
+/* ── 移动端 ── */
+@media (max-width: 760px) {
+  [data-theme='moss-uee'] .welcome h1 { letter-spacing: 4px; }
+}
+
+/* ═══════════════════════════════════════════════════════
+   发布层：接入引导 / 赞助 / 广告位 / PRO（全主题通用，UEE 下强化）
+   ═══════════════════════════════════════════════════════ */
+.rel-guide {
+  margin: 18px 0 20px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 6%, var(--bg-2)), var(--bg-2));
+  text-align: left;
+  position: relative;
+}
+[data-theme='moss-uee'] .rel-guide {
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  background:
+    repeating-linear-gradient(90deg, transparent 0 7px, rgba(255, 255, 255, .012) 7px 8px),
+    linear-gradient(180deg, rgba(232, 163, 61, .07), var(--bg-2));
+}
+.rel-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.rel-tag {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: var(--accent);
+  opacity: .85;
+}
+.rel-title { font-size: 15px; font-weight: 650; color: var(--text); letter-spacing: .5px; }
+.rel-desc { font-size: 12.5px; color: var(--text-2); line-height: 1.75; margin-bottom: 12px; }
+.rel-note { font-size: 11px; color: var(--muted); margin-top: 8px; }
+.rel-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.rel-actions .btn { text-decoration: none; display: inline-flex; align-items: center; }
+
+/* 侧栏赞助 */
+.rel-sponsor {
+  font-size: 11px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color .12s, border-color .12s;
+}
+.rel-sponsor:hover { color: var(--accent); border-color: var(--accent); text-decoration: none; }
+[data-theme='moss-uee'] .rel-sponsor { border-radius: 2px; font-family: var(--mono); letter-spacing: .6px; }
+
+/* 广告位 */
+.rel-ads {
+  position: relative;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+}
+.rel-ads-body :is(img, iframe) { max-width: 100%; display: block; }
+.rel-ads-close {
+  position: absolute; right: 4px; top: 2px;
+  border: none; background: none; color: var(--muted-dim);
+  cursor: pointer; font-size: 11px; padding: 2px 4px;
+}
+.rel-ads-close:hover { color: var(--text); }
+
+/* PRO */
+.rel-pro {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 1px;
+  padding: 2px 8px;
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 2px;
+  text-decoration: none;
+  white-space: nowrap;
+  opacity: .9;
+}
+.rel-pro:hover { text-decoration: none; box-shadow: 0 0 12px var(--accent-dim); }

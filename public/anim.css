@@ -61,6 +61,37 @@
   animation: mdFadeIn .34s cubic-bezier(.25,.8,.35,1) both;
 }
 
+/* 流式期间：块级动画全部关掉，只让最后一小段文字做模糊入场，
+   否则每帧重渲染都会把整段重新模糊，看起来一直糊。 */
+.bubble.is-streaming .md-p,
+.bubble.is-streaming .md-p:last-child,
+.bubble.is-streaming .md-h1,
+.bubble.is-streaming .md-h2,
+.bubble.is-streaming .md-h3,
+.bubble.is-streaming .md-h4,
+.bubble.is-streaming .md-h5,
+.bubble.is-streaming .md-h6,
+.bubble.is-streaming ul,
+.bubble.is-streaming ol,
+.bubble.is-streaming .md-quote,
+.bubble.is-streaming .code-block,
+.bubble.is-streaming .md-table-wrap,
+.bubble.is-streaming .md-hr {
+  animation: none !important;
+}
+
+/* 最新 10 个字：模糊 → 清晰；每帧只重置尾巴，前面的字不重播 */
+.bubble .stream-tail {
+  display: inline;
+  animation: streamTailIn .26s cubic-bezier(.2,.8,.3,1) both;
+  will-change: opacity, filter;
+}
+@keyframes streamTailIn {
+  from { opacity: .18; filter: blur(6px); }
+  55% { opacity: .9; filter: blur(1.4px); }
+  to { opacity: 1; filter: blur(0); }
+}
+
 /* 减少动画偏好：直接显示 */
 @media (prefers-reduced-motion: reduce) {
   .bubble .md-p,

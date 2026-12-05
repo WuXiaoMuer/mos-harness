@@ -38,6 +38,42 @@
   --mono: ui-monospace, 'Cascadia Code', 'SF Mono', Consolas, monospace;
 }
 
+/* ───────── 领航员 · 流浪地球风（简洁 / 硬核 / 电路缝隙）─────────
+   配色取自 UEE 空间站界面：冷黑金属底 + 琥珀警示 + 青蓝仪表
+   几何：1px 机械缝隙线、直角切角、等宽数字 */
+[data-theme='moss-uee'] {
+  --bg: #070a0d;
+  --bg-2: #0b1015;
+  --bg-3: #10171d;
+  --bg-4: #161f27;
+  --line: #22303a;          /* 机械缝隙：冷灰蓝，比常规更深 */
+  --line-soft: #17212a;
+  --text: #dfe9ef;
+  --text-2: #a7b6c2;
+  --muted: #6b7c8a;
+  --muted-dim: #3f4c57;
+  --accent: #e8a33d;        /* 琥珀警示色：UEE 主仪表色 */
+  --accent-2: #f2c062;
+  --accent-dim: rgba(232, 163, 61, 0.12);
+  --danger: #ff5a4d;
+  --ok: #45d4a0;
+  --warn: #f2c062;
+  --purple: #5cc8ff;        /* 青蓝仪表：用于思考/推理区 */
+  --user-bubble: linear-gradient(135deg, #1c2833, #24333f);
+  --user-bubble-border: #33465a;
+  --ai-bubble: #0f161c;
+  --ai-bubble-border: #22303a;
+  --code-bg: #080c10;
+  --code-head: #0f171d;
+  --shadow: 0 24px 70px rgba(0, 0, 0, 0.8);
+  --radius: 4px;            /* 硬核：接近直角 */
+  --msg-font-size: 14px;
+  --font-ui: 'Rajdhani', 'DIN Alternate', 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  --mono: 'Share Tech Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --uee-glow: rgba(232, 163, 61, 0.35);
+  --uee-cyan: rgba(92, 200, 255, 0.25);
+}
+
 /* ───────── MOSS 浅色 ───────── */
 [data-theme='moss-light'] {
   --bg: #f7f8fa;

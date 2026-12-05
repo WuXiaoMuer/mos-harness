@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- 用作 CSS alpha 蒙版：圆角方块保留，M 字母镂空透出底色 -->
+  <path fill="#fff" fill-rule="evenodd" d="M18 0H46A18 18 0 0 1 64 18V46A18 18 0 0 1 46 64H18A18 18 0 0 1 0 46V18A18 18 0 0 1 18 0ZM14 49V15H21L32 32L43 15H50V49H44V26L32 44L20 26V49Z"/>
+</svg>
