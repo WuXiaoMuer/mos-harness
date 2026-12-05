@@ -117,6 +117,7 @@ const HARNESS = createHarness({
 const { registry: TOOL_REG, hooks: HOOKS, approval: APPROVAL, agent: AGENT, executor: EXECUTOR } = HARNESS;
 
 // 网络代理节点管理（Gemini 这类需要特定地区的服务用）
+// 控制接口密钥只从 PROXY_SECRET 读取，不设默认值；未配置时 代理 相关功能返回明确提示
 const PROXY = new GenericProxy({
   proxyPort: Number(process.env.PROXY_PORT) || 7890,
   port: Number(process.env.PROXY_API_PORT) || 9097,
@@ -2425,11 +2426,15 @@ async function handleAgentResume(req, res) {
     const ok = await PROXY.available();
     const cur = ok ? await PROXY.current() : null;
     const group = ok ? await PROXY.findGroup() : null;
+    // 不可用时附带诊断，告诉用户是 代理 没开、端口不对、还是没配 PROXY_SECRET
+    const diag = ok ? null : await PROXY.diagnose();
     return sendJson(res, 200, {
       ok, available: ok, group, current: cur,
       proxyUrl: PROXY.proxyUrl,
       goodNodes: PROXY.goodNodes || [],
       lastProbe: PROXY.lastProbe || null,
+      hasSecret: !!PROXY.secret,
+      ...(diag ? { diagnosis: diag } : {}),
     });
   }
 
