@@ -25,6 +25,40 @@
     return j;
   };
 
+  /** 读 SSE 事件流；每个事件回调一次 */
+  async function streamAgent(url, body, onEvent) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      throw new Error(j.error || `HTTP ${res.status}`);
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const raw = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 2);
+        if (!raw.startsWith('data:')) continue;
+        let ev;
+        try {
+          ev = JSON.parse(raw.slice(5).trim());
+        } catch {
+          continue;
+        }
+        onEvent(ev);
+      }
+    }
+  }
+
   // ═════════════ 工具面板 ═════════════
   async function openTools() {
     const render = async (key, box) => {
@@ -393,8 +427,8 @@ if (payload.text && payload.text.includes('敏感词')) {
       const cfg = st.configs.find((c) => c.id === st.activeId) || st.configs[0];
 
       if (key === 'plan') {
-        box.appendChild(el('div', 'm', '让模型把目标拆成可执行步骤')).style.cssText =
-          'font-size:12px;color:var(--muted);margin-bottom:12px';
+        box.appendChild(el('div', 'm', '让规划器把目标拆成任务 DAG；有依赖的节点按顺序，独立节点并行')).style.cssText =
+          'font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.7';
         const f = el('div', 'field');
         const ta = el('textarea');
         ta.rows = 4;
@@ -402,24 +436,25 @@ if (payload.text && payload.text.includes('敏感词')) {
         f.appendChild(ta);
         box.appendChild(f);
 
-        const btn = el('button', 'btn btn-primary', '生成计划');
+        const btn = el('button', 'btn btn-primary', '生成 DAG');
         btn.onclick = async () => {
           if (!ta.value.trim()) return alert('先写点东西');
           btn.disabled = true;
           btn.textContent = '规划中…';
           try {
-            const r = await api('POST', '/api/harness/plan', { prompt: ta.value.trim(), configId: cfg.id });
+            const r = await api('POST', '/api/agent/plan', { prompt: ta.value.trim(), configId: cfg.id });
             const out = el('div');
             out.style.marginTop = '14px';
-            r.steps.forEach((s, i) => {
+            (r.nodes || []).forEach((n, i) => {
               const row = el('div', 'item-row');
               const num = el('span');
               num.style.cssText =
                 'width:20px;height:20px;flex:0 0 20px;border-radius:5px;background:var(--accent-dim);color:var(--accent);display:grid;place-items:center;font-size:11px;font-family:var(--mono)';
-              num.textContent = String(i + 1);
+              num.textContent = n.id || String(i + 1);
               row.appendChild(num);
               const g = el('div', 'grow');
-              g.appendChild(el('div', 't', s));
+              g.appendChild(el('div', 't', n.title || n.goal));
+              g.appendChild(el('div', 'm', (n.deps?.length ? '依赖 ' + n.deps.join(', ') : '无依赖') + (n.tools?.length ? ' · 工具 ' + n.tools.join(', ') : '')));
               row.appendChild(g);
               out.appendChild(row);
             });
@@ -428,7 +463,7 @@ if (payload.text && payload.text.includes('敏感词')) {
             alert('规划失败: ' + e.message);
           }
           btn.disabled = false;
-          btn.textContent = '生成计划';
+          btn.textContent = '生成 DAG';
         };
         box.appendChild(btn);
       }
@@ -516,8 +551,8 @@ if (payload.text && payload.text.includes('敏感词')) {
       }
 
       if (key === 'run') {
-        box.appendChild(el('div', 'm', '以 Agent 模式运行：模型自主决定调用哪些工具，直到得出结论')).style.cssText =
-          'font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.7';
+        box.appendChild(el('div', 'm', '任务图执行器：先拆 DAG，再让依赖满足的节点并行跑；节点内部是 ReAct 工具循环，结果经过校验后汇总。'))
+          .style.cssText = 'font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.7';
 
         const f = el('div', 'field');
         f.appendChild(el('label', null, '任务'));
@@ -527,65 +562,152 @@ if (payload.text && payload.text.includes('敏感词')) {
         f.appendChild(ta);
         box.appendChild(f);
 
+        const planBox = el('div');
+        planBox.style.cssText = 'margin-top:12px';
+        box.appendChild(planBox);
+        const nodeEls = new Map();
+
+        const setNode = (id, status, extra = '') => {
+          const row = nodeEls.get(id);
+          if (!row) return;
+          const tag = row.querySelector('.ti-state');
+          if (tag) {
+            tag.className = 'ti-state ' + (status === 'done' ? 'done' : status === 'running' ? 'running' : status === 'pending' ? '' : 'err');
+            tag.textContent = status;
+          }
+          if (extra) {
+            const m = row.querySelector('.m');
+            if (m) m.textContent = extra;
+          }
+        };
+
+        const drawPlan = (nodes) => {
+          planBox.innerHTML = '';
+          nodeEls.clear();
+          const title = el('div', 'm', `执行计划 · ${nodes.length} 个节点`);
+          title.style.cssText = 'font-size:11px;color:var(--muted);letter-spacing:.5px;margin-bottom:6px';
+          planBox.appendChild(title);
+          nodes.forEach((n) => {
+            const row = el('div', 'item-row');
+            const g = el('div', 'grow');
+            const t = el('div', 't', `${n.id} · ${n.title}`);
+            t.style.fontFamily = 'var(--mono)';
+            g.appendChild(t);
+            g.appendChild(el('div', 'm', n.deps?.length ? '依赖 ' + n.deps.join(', ') : '无依赖'));
+            row.appendChild(g);
+            const tag = el('span', 'ti-state', n.status || 'pending');
+            row.appendChild(tag);
+            planBox.appendChild(row);
+            nodeEls.set(n.id, row);
+          });
+        };
+
         const logBox = el('div');
-        logBox.style.cssText = 'margin-top:12px;max-height:280px;overflow-y:auto';
+        logBox.style.cssText = 'margin-top:12px;max-height:220px;overflow-y:auto';
         box.appendChild(logBox);
 
-        const btn = el('button', 'btn btn-primary', '启动 Agent');
+        const finalBox = el('div', 'md');
+        finalBox.style.cssText = 'margin-top:12px;font-size:13px;line-height:1.8;white-space:pre-wrap';
+        box.appendChild(finalBox);
+
+        const btn = el('button', 'btn btn-primary', '启动执行器');
         btn.onclick = async () => {
           if (!ta.value.trim()) return alert('先写任务');
           btn.disabled = true;
-          btn.textContent = '运行中…';
+          btn.textContent = '执行中…';
           logBox.innerHTML = '';
+          finalBox.textContent = '';
+          planBox.innerHTML = '';
 
           try {
-            const res = await fetch('/api/harness/run', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ prompt: ta.value.trim(), configId: cfg.id }),
-            });
-            const reader = res.body.getReader();
-            const dec = new TextDecoder();
-            let buf = '';
-            for (;;) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              buf += dec.decode(value, { stream: true });
-              let idx;
-              while ((idx = buf.indexOf('\n\n')) >= 0) {
-                const raw = buf.slice(0, idx).trim();
-                buf = buf.slice(idx + 2);
-                if (!raw.startsWith('data:')) continue;
-                let ev;
-                try {
-                  ev = JSON.parse(raw.slice(5).trim());
-                } catch {
-                  continue;
-                }
+            await streamAgent(
+              '/api/agent/run',
+              { prompt: ta.value.trim(), configId: cfg.id, maxNodes: 8, concurrency: 3, verify: true, useMemory: true },
+              (ev) => {
+                if (ev.type === 'plan.created') drawPlan(ev.nodes || []);
+                if (ev.type === 'node.start') setNode(ev.nodeId, 'running', `执行中${ev.attempt > 1 ? ' · 第 ' + ev.attempt + ' 次' : ''}`);
+                if (ev.type === 'node.done') setNode(ev.nodeId, ev.status, `${ev.status} · ${ev.ms || 0}ms${ev.verified === false ? ' · 未通过校验' : ''}`);
+                if (ev.type === 'node.retry') setNode(ev.nodeId, 'running', '校验未通过，重试中');
+                if ((ev.type === 'run.result' || ev.type === 'result') && ev.finalText) finalBox.textContent = ev.finalText;
+                if (ev.type === 'error' || ev.type.endsWith('.failed')) finalBox.textContent = ev.error || '执行失败';
+
+                if (ev.type === 'node.token') return;
                 const line = el('div', 'audit-line');
                 line.appendChild(el('span', 'ts', new Date(ev.at || Date.now()).toLocaleTimeString()));
-                line.appendChild(el('span', ev.type.includes('error') ? 'bad' : 'ok', ev.type));
-                line.appendChild(el('span', null, ev.type === 'token' ? ev.text : ev.name || ev.error || ev.finalText?.slice(0, 60) || ''));
+                line.appendChild(el('span', ev.type.includes('error') || ev.type.includes('failed') ? 'bad' : 'ok', ev.type));
+                line.appendChild(
+                  el('span', null, ev.name || ev.title || ev.nodeId || ev.error || ev.finalText?.slice(0, 80) || '')
+                );
                 logBox.appendChild(line);
                 logBox.scrollTop = logBox.scrollHeight;
               }
-            }
+            );
           } catch (e) {
-            logBox.appendChild(el('div', 'err-box', e.message));
+            finalBox.textContent = '执行失败：' + e.message;
           }
           btn.disabled = false;
-          btn.textContent = '启动 Agent';
+          btn.textContent = '启动执行器';
         };
         box.appendChild(btn);
       }
+
+      if (key === 'runs') {
+        box.appendChild(el('div', 'm', '最近 30 次执行，状态落盘在 data/runs。可以查看结果或从断点恢复。'))
+          .style.cssText = 'font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.7';
+        const list = await api('GET', '/api/agent/runs');
+        if (!list.runs.length) {
+          box.appendChild(el('div', 'empty-hint', '还没有执行记录'));
+          return;
+        }
+        for (const r of list.runs) {
+          const row = el('div', 'item-row');
+          const g = el('div', 'grow');
+          g.appendChild(el('div', 't', r.goal.slice(0, 80))).style.fontFamily = 'var(--mono)';
+          g.appendChild(el('div', 'm', `${r.status} · ${r.done}/${r.nodes} 节点 · ${r.durationMs || 0}ms`));
+          row.appendChild(g);
+          const show = el('button', 'btn btn-ghost btn-sm', '查看');
+          show.onclick = async () => {
+            const d = await api('GET', `/api/agent/run/${r.id}`);
+            const pre = el('pre', null, d.run.finalText || '(无输出)');
+            pre.style.cssText = 'white-space:pre-wrap;font-size:12px;line-height:1.7;max-height:260px;overflow:auto;margin-top:10px';
+            box.appendChild(pre);
+          };
+          row.appendChild(show);
+          if (r.status !== 'done') {
+            const resume = el('button', 'btn btn-ghost btn-sm', '恢复');
+            resume.onclick = async () => {
+              resume.disabled = true;
+              resume.textContent = '恢复中…';
+              let finalText = '';
+              try {
+                await streamAgent('/api/agent/resume', { runId: r.id, verify: true, autoApprove: true }, (ev) => {
+                  if ((ev.type === 'run.result' || ev.type === 'result') && ev.finalText) finalText = ev.finalText;
+                  if (ev.type === 'error') finalText = '恢复失败：' + (ev.error || '未知错误');
+                });
+                const pre = el('pre', null, finalText || '(无输出)');
+                pre.style.cssText =
+                  'white-space:pre-wrap;font-size:12px;line-height:1.7;max-height:260px;overflow:auto;margin-top:10px;border-left:2px solid var(--accent);padding-left:10px';
+                box.appendChild(pre);
+              } catch (e) {
+                box.appendChild(el('div', 'err-box', '恢复失败：' + e.message));
+              }
+              resume.disabled = false;
+              resume.textContent = '恢复';
+            };
+            row.appendChild(resume);
+          }
+          box.appendChild(row);
+        }
+      }
     };
 
-    P.drawer.open('Agent', [
+    P.drawer.open('Agent 执行器', [
       { key: 'plan', label: '规划' },
       { key: 'sub', label: '子代理' },
       { key: 'parallel', label: '并行' },
-      { key: 'run', label: 'Agent 运行' },
-    ], 'plan', render);
+      { key: 'run', label: '执行器' },
+      { key: 'runs', label: '运行记录' },
+    ], 'run', render);
   }
 
   // ═════════════ 挂载 ═════════════

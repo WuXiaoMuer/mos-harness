@@ -128,10 +128,19 @@
 
   // ── 模型菜单 ──
   let modelMenu = null;
-  function toggleModelMenu(anchor) {
+
+  function closeModelMenu() {
     if (modelMenu) {
       modelMenu.remove();
       modelMenu = null;
+    }
+    const pick = $('btnModelPick');
+    if (pick) pick.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleModelMenu(anchor) {
+    if (modelMenu) {
+      closeModelMenu();
       return;
     }
     const st = window.App?.getState?.();
@@ -155,8 +164,7 @@
 
       if (!bad) {
         item.onclick = async () => {
-          menu.remove();
-          modelMenu = null;
+          closeModelMenu();
           if (window.App?.switchConfig) {
             await window.App.switchConfig(c.id);
           }
@@ -171,8 +179,7 @@
 
     const add = el('div', 'model-menu-add', '＋ 添加模型');
     add.onclick = () => {
-      menu.remove();
-      modelMenu = null;
+      closeModelMenu();
       if (window.Panels?.openAddModel) window.Panels.openAddModel(() => updateModelPill());
     };
     menu.appendChild(add);
@@ -181,8 +188,7 @@
     manage.style.marginTop = '4px';
     manage.style.borderStyle = 'solid';
     manage.onclick = () => {
-      menu.remove();
-      modelMenu = null;
+      closeModelMenu();
       if (window.Panels?.openSettings) window.Panels.openSettings('models');
     };
     menu.appendChild(manage);
@@ -193,11 +199,11 @@
 
     document.body.appendChild(menu);
     modelMenu = menu;
+    anchor.setAttribute('aria-expanded', 'true');
 
     const close = (ev) => {
       if (menu.contains(ev.target) || ev.target === anchor) return;
-      menu.remove();
-      modelMenu = null;
+      closeModelMenu();
       document.removeEventListener('mousedown', close);
     };
     setTimeout(() => document.addEventListener('mousedown', close), 0);
@@ -214,13 +220,22 @@
 
     if (!cfg) {
       label.textContent = '选择模型';
-      if (sub) sub.textContent = '';
+      if (sub) {
+        sub.textContent = '';
+        sub.style.display = 'none';
+      }
       if (dot) dot.className = 'mp-dot bad';
       return;
     }
     const bad = cfg.usable === false || cfg.protocol === 'realtime';
     label.textContent = cfg.name;
-    if (sub) sub.textContent = cfg.model || '';
+    const subText = cfg.model || '';
+    if (sub) {
+      // 模型 id 已经包含在配置名里时不再重复显示第二行
+      const dupe = !!subText && String(cfg.name || '').toLowerCase().includes(subText.toLowerCase());
+      sub.textContent = subText;
+      sub.style.display = dupe ? 'none' : '';
+    }
 
     let dotCls = 'mp-dot';
     if (bad) dotCls += ' bad';
@@ -236,7 +251,93 @@
   }
 
   // ── 初始化 ──
+  function syncPlaceholder() {
+    const ta = $('input');
+    if (!ta) return;
+    ta.placeholder = window.innerWidth < 620
+      ? '输入消息…'
+      : '输入消息，Enter 发送，Shift+Enter 换行';
+  }
+
+  // ── Agent 预设切换器 ──
+  let agentList = [];
+  let agentActive = 'agent_default';
+  let agentMenu = null;
+
+  async function loadAgents() {
+    try {
+      const r = await fetch('/api/agents');
+      const j = await r.json();
+      if (j.ok) { agentList = j.agents || []; agentActive = j.active || 'agent_default'; }
+    } catch { /* 多用户未登录时静默 */ }
+    renderAgentPick();
+  }
+
+  function renderAgentPick() {
+    const btn = $('btnAgentPick');
+    if (!btn) return;
+    const a = agentList.find((x) => x.id === agentActive);
+    const label = $('agentPillLabel');
+    const av = $('agentPillAvatar');
+    if (av) av.textContent = a?.avatar || 'M';
+    if (label) label.textContent = a?.name || '通用助手';
+    btn.title = a ? `${a.name}\n${a.role || ''}\n点击切换 Agent`.trim() : 'Agent 预设';
+  }
+
+  function closeAgentMenu() {
+    if (agentMenu) { agentMenu.remove(); agentMenu = null; }
+    const b = $('btnAgentPick'); if (b) b.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleAgentMenu(anchor) {
+    if (agentMenu) { closeAgentMenu(); return; }
+    if (!agentList.length) return loadAgents();
+    const menu = el('div', 'model-menu agent-menu');
+    for (const a of agentList) {
+      const item = el('div', 'model-menu-item' + (a.id === agentActive ? ' active' : ''));
+      item.appendChild(el('span', 'adm-avatar', a.avatar || 'M'));
+      const body = el('div', 'mmi-body');
+      body.appendChild(el('div', 'mmi-name', a.name));
+      body.appendChild(el('div', 'mmi-sub', a.role || (a.tools === null ? '全部工具' : a.tools.join(', '))));
+      item.appendChild(body);
+      if (a.id === agentActive) item.appendChild(el('span', 'mmi-check', '✓'));
+      item.onclick = async () => {
+        closeAgentMenu();
+        try {
+          const r = await fetch('/api/agents/active', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id }) });
+          const j = await r.json();
+          if (j.ok) { agentActive = j.active; renderAgentPick(); }
+        } catch {}
+      };
+      menu.appendChild(item);
+    }
+    menu.appendChild(el('div', 'model-menu-sep'));
+    const manage = el('div', 'model-menu-add', '⚙ 管理 Agent 预设');
+    manage.onclick = () => { closeAgentMenu(); window.Admin?.open('agents'); };
+    menu.appendChild(manage);
+
+    const r = anchor.getBoundingClientRect();
+    menu.style.left = Math.max(8, r.left) + 'px';
+    menu.style.bottom = window.innerHeight - r.top + 8 + 'px';
+    document.body.appendChild(menu);
+    agentMenu = menu;
+    anchor.setAttribute('aria-expanded', 'true');
+    const close = (ev) => {
+      if (menu.contains(ev.target) || ev.target === anchor) return;
+      closeAgentMenu();
+      document.removeEventListener('mousedown', close);
+    };
+    setTimeout(() => document.addEventListener('mousedown', close), 0);
+  }
+
   function init() {
+    syncPlaceholder();
+    window.addEventListener('resize', syncPlaceholder);
+
+    const agentPick = $('btnAgentPick');
+    if (agentPick) agentPick.onclick = (e) => { e.stopPropagation(); toggleAgentMenu(agentPick); };
+    loadAgents();
+
     const pick = $('btnModelPick');
     if (pick) pick.onclick = (e) => {
       e.stopPropagation();
@@ -263,7 +364,9 @@
         window.App.refreshComposer = () => {
           updateModelPill();
           updateCtxRing();
+          loadAgents();
         };
+        window.Composer = { reloadAgents: loadAgents };
       }
     }, 300);
   }

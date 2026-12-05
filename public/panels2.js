@@ -129,7 +129,24 @@
 
     const save = async () => {
       try {
+        // 外观项以外观面板为准，避免抽屉打开期间的旧值把它们覆盖回去
+        const th = window.Theme?.getState?.();
+        if (th && draft.ui) {
+          Object.assign(draft.ui, {
+            theme: th.theme,
+            accent: th.customAccent,
+            radius: th.radius,
+            bubble: th.bubble,
+            width: th.width,
+            fontFamily: th.fontFamily,
+            reduceMotion: th.reduceMotion,
+            wallpaper: th.wallpaper,
+            wallpaperDim: th.wallpaperDim,
+            customCss: th.customCss,
+          });
+        }
         await api('PUT', '/api/settings', draft);
+        if (window.App?.getState?.()) window.App.getState().settings = JSON.parse(JSON.stringify(draft));
         applyUiSettings(draft.ui);
       } catch (e) {
         alert('保存失败: ' + e.message);
@@ -233,9 +250,108 @@
         box.appendChild(ioRow);
       }
 
+      // ── 发布与变现 ──
+      if (key === 'monetize') {
+        const m = draft.monetize || (draft.monetize = {});
+        m.relay = m.relay || {};
+        m.sponsor = m.sponsor || {};
+        m.ads = m.ads || {};
+        m.pro = m.pro || {};
+
+        const intro = el('div', 'm', '配置发布版的接入引导与收益入口。所有字段留空即不显示；保存后立即生效。');
+        intro.style.marginBottom = '14px';
+        box.appendChild(intro);
+
+        const section = (title) => {
+          const h = el('div');
+          h.style.cssText = 'font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);margin:16px 0 8px;font-family:var(--mono)';
+          h.textContent = title;
+          box.appendChild(h);
+        };
+        const input = (label, get, set, ph) => {
+          const f = el('div', 'field');
+          f.appendChild(el('label', null, label));
+          const i = el('input');
+          i.type = 'text';
+          i.value = get() || '';
+          i.placeholder = ph || '';
+          i.oninput = () => set(i.value);
+          f.appendChild(i);
+          box.appendChild(f);
+        };
+        const toggle = (label, get, set) => {
+          const row = el('div', 'item-row');
+          row.style.cssText = 'cursor:pointer;align-items:center';
+          const g = el('div', 'grow');
+          g.appendChild(el('div', 't', label));
+          row.appendChild(g);
+          const st = el('span', 'chip ' + (get() ? 'ok' : ''), get() ? '开启' : '关闭');
+          row.appendChild(st);
+          row.onclick = () => {
+            set(!get());
+            st.textContent = get() ? '开启' : '关闭';
+            st.className = 'chip ' + (get() ? 'ok' : '');
+          };
+          box.appendChild(row);
+        };
+
+        section('中转站推广');
+        toggle('显示推荐中转站入口', () => !!m.relay.enabled, (v) => (m.relay.enabled = v));
+        input('中转站名称', () => m.relay.name, (v) => (m.relay.name = v), '如：XX API');
+        input('接口地址', () => m.relay.baseUrl, (v) => (m.relay.baseUrl = v), 'https://relay.example.com/v1');
+        input('推广 / 邀请链接', () => m.relay.inviteUrl, (v) => (m.relay.inviteUrl = v), 'https://...');
+        input('说明文案', () => m.relay.note, (v) => (m.relay.note = v), '通过此中转站接入可享折扣');
+
+        section('赞助');
+        toggle('显示赞助入口', () => !!m.sponsor.enabled, (v) => (m.sponsor.enabled = v));
+        input('平台', () => m.sponsor.provider, (v) => (m.sponsor.provider = v), '爱发电');
+        input('按钮文字', () => m.sponsor.label, (v) => (m.sponsor.label = v), '赞助本项目');
+        input('赞助链接', () => m.sponsor.url, (v) => (m.sponsor.url = v), 'https://afdian.com/a/...');
+
+        section('广告位');
+        toggle('启用广告位', () => !!m.ads.enabled, (v) => (m.ads.enabled = v));
+        {
+          const f = el('div', 'field');
+          f.appendChild(el('label', null, '展示位置'));
+          const sel = el('select');
+          for (const [v, t] of [['sidebar-foot', '侧栏底部'], ['welcome', '欢迎页'], ['composer-top', '输入框上方']]) {
+            const o = el('option', null, t); o.value = v; sel.appendChild(o);
+          }
+          sel.value = m.ads.placement || 'sidebar-foot';
+          sel.onchange = () => (m.ads.placement = sel.value);
+          f.appendChild(sel);
+          box.appendChild(f);
+        }
+        toggle('允许用户关闭', () => m.ads.dismissible !== false, (v) => (m.ads.dismissible = v));
+        {
+          const f = el('div', 'field');
+          f.appendChild(el('label', null, '广告代码（HTML 片段）'));
+          const ta = el('textarea');
+          ta.rows = 5;
+          ta.placeholder = '<a href="..."><img src="..." /></a>';
+          ta.value = m.ads.slotHtml || '';
+          ta.oninput = () => (m.ads.slotHtml = ta.value);
+          f.appendChild(ta);
+          box.appendChild(f);
+          const warn = el('div', 'm', '仅插入你信任的代码；脚本类广告请自行评估风险。');
+          warn.style.cssText = 'font-size:11px;color:var(--warn);margin-top:4px';
+          box.appendChild(warn);
+        }
+
+        section('PRO 解锁');
+        toggle('启用 PRO 入口', () => !!m.pro.enabled, (v) => (m.pro.enabled = v));
+        input('价格文案', () => m.pro.price, (v) => (m.pro.price = v), '¥30 / 永久');
+        input('解锁链接', () => m.pro.unlockUrl, (v) => (m.pro.unlockUrl = v), 'https://...');
+        input('功能清单（用 | 分隔）', () => (m.pro.features || []).join(' | '),
+          (v) => (m.pro.features = v.split('|').map((s) => s.trim()).filter(Boolean)),
+          '并行子智能体 | 检查点回滚 | 外部工具插件');
+      }
+
       // ── 工具与数据 ──
       if (key === 'tools') {
         const items = [
+          ['⚙ 后台管理', '数据 / 账户 / 安全护栏 / 节点', () => window.Admin?.open('overview')],
+          ['🛡 安全护栏', '注入检测、白名单、预算、审计', () => window.Admin?.open('security')],
           ['🤖 Agent 工具', '注册插件工具、查看清单', () => window.Panels?.openHarnessTools?.()],
           ['🪝 钩子', '拦截与改写流程节点', () => window.Panels?.openHarnessHooks?.()],
           ['🛡 审批策略', '哪些操作需要确认', () => window.Panels?.openHarnessApproval?.()],
@@ -263,10 +379,10 @@
       }
 
       if (key === 'ui') {
-        // 主题入口
+        // 外观入口：主题 / 颜色 / 布局 / 字体 / 背景 / 自定义 CSS 都在外观面板里
         const themeRow = el('div', 'field');
-        themeRow.appendChild(el('label', null, '配色主题'));
-        const tbtn = el('button', 'btn', '🎨 打开主题面板');
+        themeRow.appendChild(el('label', null, '外观'));
+        const tbtn = el('button', 'btn btn-primary', '🎨 打开外观面板');
         tbtn.style.width = '100%';
         tbtn.onclick = () => {
           if (window.Theme) window.Theme.openThemePanel();
@@ -274,42 +390,20 @@
         themeRow.appendChild(tbtn);
         const cur = window.Theme?.getState?.();
         if (cur) {
-          const hint = el('div', 'm', `当前：${cur.theme}${cur.customAccent ? ' · 自定义色 ' + cur.customAccent : ''}`);
-          hint.style.cssText = 'font-size:11px;color:var(--muted-dim);margin-top:5px;font-family:var(--mono)';
+          const preset = window.Theme.PRESETS.find((p) => p.id === cur.theme);
+          const hint = el(
+            'div',
+            'm',
+            `当前：${preset ? preset.name : cur.theme}${cur.customAccent ? ' · 自定义色 ' + cur.customAccent : ''} · 快捷键 Ctrl + ,`
+          );
+          hint.style.cssText = 'font-size:11px;color:var(--muted-dim);margin-top:5px';
           themeRow.appendChild(hint);
         }
         box.appendChild(themeRow);
 
-        const f = el('div', 'field');
-        f.appendChild(el('label', null, '字号'));
-        const row = el('div', 'range-row');
-        const rng = el('input');
-        rng.type = 'range';
-        rng.min = 12;
-        rng.max = 20;
-        rng.step = 1;
-        rng.value = draft.ui.fontSize || 14;
-        const num = el('input', 'num');
-        num.type = 'number';
-        num.value = rng.value;
-        const lbl = el('span', 'val', rng.value + 'px');
-        f.querySelector('label').appendChild(lbl);
-        rng.oninput = () => {
-          num.value = rng.value;
-          draft.ui.fontSize = Number(rng.value);
-          lbl.textContent = rng.value + 'px';
-        };
-        num.onchange = () => {
-          draft.ui.fontSize = Number(num.value);
-          rng.value = num.value;
-          lbl.textContent = num.value + 'px';
-        };
-        row.appendChild(rng);
-        row.appendChild(num);
-        f.appendChild(row);
-        box.appendChild(f);
+        box.appendChild(el('div', 'm', '以下为行为开关；字号、密度、圆角、气泡风格在外观面板里调。')).style.marginBottom =
+          '12px';
 
-        switchRow(box, '紧凑模式', draft.ui.compact, (v) => (draft.ui.compact = v), '减小气泡间距，同屏显示更多内容');
         switchRow(box, '默认展开思维链', draft.ui.reasoningDefaultOpen, (v) => (draft.ui.reasoningDefaultOpen = v));
         switchRow(box, '显示消息状态栏', draft.ui.showMeta !== false, (v) => (draft.ui.showMeta = v), 'token 用量、耗时、缓存等');
         switchRow(box, '显示任务进度条', draft.ui.showProgress !== false, (v) => (draft.ui.showProgress = v));
@@ -330,6 +424,9 @@
           if (!confirm('恢复所有设置为默认值？')) return;
           const r = await api('POST', '/api/settings/reset', {});
           Object.assign(draft, r.settings);
+          if (window.App?.getState?.()) window.App.getState().settings = r.settings;
+          if (window.Theme?.applyAll) window.Theme.applyAll(r.settings.ui);
+          applyUiSettings(r.settings.ui);
           render(key, box);
         };
         btns.appendChild(bReset);
@@ -434,6 +531,7 @@
         { key: 'models', label: '模型' },
         { key: 'tools', label: '工具与数据' },
         { key: 'ui', label: '界面' },
+        { key: 'monetize', label: '发布与变现' },
         { key: 'retrieval', label: '检索' },
         { key: 'storage', label: '存储' },
       ],
@@ -459,13 +557,13 @@
         const hero = el('div');
         hero.style.cssText = 'text-align:center;padding:20px 0 26px';
         const logo = el('img');
-        logo.src = '/favicon.png';
-        logo.style.cssText = 'width:72px;height:72px;border-radius:18px;margin-bottom:14px';
+        logo.src = '/logo.svg';
+        logo.style.cssText = 'width:64px;height:64px;border-radius:16px;margin-bottom:14px';
         hero.appendChild(logo);
-        const h = el('div', null, 'MOSS Chat');
+        const h = el('div', null, 'MOS 魔思');
         h.style.cssText = 'font-size:22px;font-weight:650;margin-bottom:6px';
         hero.appendChild(h);
-        const v = el('div', null, 'v1.1.0');
+        const v = el('div', null, 'v1.4.1');
         v.style.cssText = 'font-size:12px;color:var(--muted);font-family:var(--mono)';
         hero.appendChild(v);
         box.appendChild(hero);
@@ -473,8 +571,8 @@
         const intro = el('div');
         intro.style.cssText = 'font-size:13px;color:var(--text-2);line-height:1.9;text-align:center;margin-bottom:22px';
         intro.innerHTML =
-          '本地多配置 AI 对话工具<br>' +
-          '零依赖 · 单文件可执行 · 支持工具调用与知识库';
+          '本地任务图智能体<br>' +
+          '工具注册 / 钩子 / 审批 / ReAct / DAG 执行器';
         box.appendChild(intro);
 
         const grid = el('div', 'stat-grid');
@@ -484,17 +582,15 @@
           c.appendChild(el('div', 'v', v2));
           grid.appendChild(c);
         };
-        card('图标灵感', '550W');
-        card('渲染引擎', '自研');
-        card('依赖数量', '0');
+        card('执行引擎', 'DAG + ReAct');
+        card('外部依赖', '0');
+        card('数据位置', '本机');
         card('协议', 'MIT');
         box.appendChild(grid);
 
         const note = el('div');
         note.style.cssText = 'font-size:11.5px;color:var(--muted-dim);line-height:1.9;margin-top:18px;text-align:center';
-        note.innerHTML =
-          '图标致敬《流浪地球》中的 550W（MOSS）<br>' +
-          '环形量子计算机阵列 · 中央感知核心';
+        note.innerHTML = '所有会话、配置、知识库都保存在本机数据目录，不上传。';
         box.appendChild(note);
       }
 

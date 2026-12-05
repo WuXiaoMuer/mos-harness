@@ -283,13 +283,75 @@
     return buildFileRow(file);
   }
 
-  async function showPreview(path) {
+  // ───────────────────────── 右侧文件预览器 ─────────────────────────
+  const RAW_URL = (p) => '/api/file/raw?path=' + encodeURIComponent(p);
+
+  // 通用：带行号的文本视图
+  function textWithLines(content, { mono = true } = {}) {
+    const wrap = el('div', 'pv-code');
+    const lines = String(content).split('\n');
+    const gutter = el('div', 'pv-gutter');
+    const body = el('pre', 'pv-codebody');
+    for (let i = 0; i < lines.length; i++) {
+      gutter.appendChild(el('div', 'pv-ln', String(i + 1)));
+      body.appendChild(el('div', 'pv-cl', lines[i] || ' '));
+    }
+    wrap.appendChild(gutter);
+    wrap.appendChild(body);
+    if (!mono) wrap.classList.add('pv-nomono');
+    return wrap;
+  }
+
+  // CSV / TSV → HTML 表格
+  function tableFromCsv(text, delim = ',') {
+    const rows = [];
+    let cur = [], field = '', quoted = false;
+    const s = String(text);
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (quoted) {
+        if (c === '"' && s[i + 1] === '"') { field += '"'; i++; }
+        else if (c === '"') quoted = false;
+        else field += c;
+      } else if (c === '"') quoted = true;
+      else if (c === delim) { cur.push(field); field = ''; }
+      else if (c === '\n') { cur.push(field); rows.push(cur); cur = []; field = ''; }
+      else if (c !== '\r') field += c;
+    }
+    if (field || cur.length) { cur.push(field); rows.push(cur); }
+    if (!rows.length) return null;
+    const table = el('table', 'pv-table');
+    const head = rows[0];
+    const thead = el('thead');
+    const htr = el('tr');
+    head.forEach((h) => htr.appendChild(el('th', null, h)));
+    thead.appendChild(htr);
+    table.appendChild(thead);
+    const tbody = el('tbody');
+    rows.slice(1).forEach((r) => {
+      const tr = el('tr');
+      head.forEach((_, i) => tr.appendChild(el('td', null, r[i] ?? '')));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    return table;
+  }
+
+  /**
+   * 右侧文件预览：按类型渲染 + 工具栏（复制/下载/定位/打开/刷新）
+   * @param {string} filePath 工作区内的安全路径
+   */
+  async function showPreview(filePath) {
+    // 已有预览则聚焦
+    const old = document.querySelector('.pv-mask');
+    if (old) old.remove();
+
     let data;
     try {
       const r = await fetch('/api/file/read', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path, maxBytes: 100000 }),
+        body: JSON.stringify({ path: filePath, maxBytes: 2000000 }),
       });
       data = await r.json();
     } catch (e) {
@@ -297,37 +359,149 @@
     }
     if (!data.ok) return alert('读取失败: ' + data.error);
 
-    const mask = el('div', 'drawer-mask');
-    const box = el('div', 'drawer');
-    box.style.maxWidth = '860px';
-    const head = el('div', 'drawer-head');
-    head.appendChild(el('span', null, path));
-    const sp = el('span');
-    sp.style.flex = '1';
-    head.appendChild(sp);
-    const close = el('button', 'icon-btn', '✕');
-    close.onclick = () => mask.remove();
-    head.appendChild(close);
+    const kind = data.kind || (data.isText ? 'text' : 'binary');
+    const name = data.name || (filePath.split(/[\\/]/).pop() || filePath);
+
+    const mask = el('div', 'pv-mask');
+    const box = el('div', 'pv-panel');
+
+    // 头部：标题 + 类型标签 + 大小
+    const head = el('div', 'pv-head');
+    const title = el('div', 'pv-title');
+    title.appendChild(el('span', 'pv-name', name));
+    title.appendChild(el('span', 'pv-path', filePath));
+    head.appendChild(title);
+    const tag = el('span', 'pv-kind', `${data.ext ? data.ext.toUpperCase() : 'FILE'} · ${kind}`);
+    head.appendChild(tag);
+    const sp = el('span'); sp.style.flex = '1'; head.appendChild(sp);
+    const closeBtn = el('button', 'pv-close', '✕');
+    closeBtn.title = '关闭';
+    closeBtn.onclick = () => close();
+    head.appendChild(closeBtn);
     box.appendChild(head);
 
-    const bodyEl = el('div', 'drawer-body');
-    if (data.isText) {
-      const pre = el('pre');
-      pre.style.cssText = 'margin:0;font-family:var(--mono);font-size:12px;white-space:pre-wrap;word-break:break-all;color:var(--text-2)';
-      pre.textContent = data.content + (data.truncated ? '\n\n… (已截断)' : '');
-      bodyEl.appendChild(pre);
-    } else {
-      const img = el('img');
-      img.src = 'data:image/png;base64,' + data.base64;
-      img.style.cssText = 'max-width:100%;border-radius:8px';
+    // 工具栏
+    const bar = el('div', 'pv-toolbar');
+    const tool = (label, title, fn) => {
+      const b = el('button', 'pv-tool', label);
+      b.title = title;
+      b.onclick = fn;
+      bar.appendChild(b);
+      return b;
+    };
+    tool('⧉ 复制', '复制文件全文到剪贴板', async () => {
+      try {
+        await navigator.clipboard.writeText(data.content || '');
+        flash(bar, '已复制');
+      } catch { flash(bar, '复制失败'); }
+    });
+    tool('⇩ 下载', '下载原文件', () => {
+      const a = el('a');
+      a.href = RAW_URL(filePath);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    });
+    tool('📁 定位', '在文件管理器中定位', async () => {
+      await fetch('/api/file/open', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: filePath, mode: 'reveal' }),
+      }).catch(() => {});
+      flash(bar, '已定位');
+    });
+    tool('↗ 打开', '用系统程序打开', async () => {
+      await fetch('/api/file/open', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: filePath, mode: 'open' }),
+      }).catch(() => {});
+      flash(bar, '已打开');
+    });
+    const refreshBtn = tool('⟳ 刷新', '重新读取文件', () => showPreview(filePath));
+    bar.appendChild(el('span', 'pv-tool-spacer'));
+    bar.appendChild(el('span', 'pv-size', data.size != null ? formatSize(data.size) : ''));
+    box.appendChild(bar);
+
+    // 内容区
+    const bodyEl = el('div', 'pv-body');
+    const raw = RAW_URL(filePath);
+
+    if (kind === 'image') {
+      const img = el('img', 'pv-image');
+      img.src = raw;
+      img.alt = name;
       bodyEl.appendChild(img);
+    } else if (kind === 'pdf') {
+      const fr = el('iframe', 'pv-frame');
+      fr.src = raw;
+      fr.title = name;
+      bodyEl.appendChild(fr);
+    } else if (kind === 'video') {
+      const v = el('video', 'pv-video');
+      v.src = raw; v.controls = true;
+      bodyEl.appendChild(v);
+    } else if (kind === 'audio') {
+      const a = el('audio', 'pv-audio');
+      a.src = raw; a.controls = true;
+      bodyEl.appendChild(a);
+    } else if (kind === 'html') {
+      const fr = el('iframe', 'pv-frame');
+      fr.srcdoc = data.content;
+      fr.sandbox = 'allow-same-origin';
+      bodyEl.appendChild(fr);
+    } else if (kind === 'markdown' && window.MD) {
+      const md = el('div', 'pv-markdown');
+      md.innerHTML = window.MD.render(data.content || '');
+      bodyEl.appendChild(md);
+    } else if (kind === 'json') {
+      let pretty = data.content || '';
+      try { pretty = JSON.stringify(JSON.parse(data.content), null, 2); } catch {}
+      bodyEl.appendChild(textWithLines(pretty));
+    } else if (kind === 'table') {
+      const t = tableFromCsv(data.content || '', data.ext === 'tsv' ? '\t' : ',');
+      if (t) bodyEl.appendChild(t);
+      else bodyEl.appendChild(textWithLines(data.content || ''));
+    } else if (kind === 'binary') {
+      const hint = el('div', 'pv-binary');
+      hint.innerHTML = `<div class="pv-bin-icon">📦</div><div>二进制文件（${data.ext || '未知类型'}），无法在右侧预览。</div>` +
+        `<div class="pv-bin-sub">${formatSize(data.size)} · 可用「下载」或「用系统程序打开」</div>`;
+      bodyEl.appendChild(hint);
+    } else {
+      bodyEl.appendChild(textWithLines(data.content || ''));
+    }
+
+    if (data.truncated) {
+      const note = el('div', 'pv-truncated', '⚠ 文件较大，仅显示前 ' + formatSize(data.content?.length || 0) + '，完整内容请下载查看');
+      bodyEl.appendChild(note);
     }
     box.appendChild(bodyEl);
     mask.appendChild(box);
-    mask.onclick = (e) => {
-      if (e.target === mask) mask.remove();
+
+    const close = () => {
+      mask.classList.remove('show');
+      setTimeout(() => mask.remove(), 180);
     };
+    mask.onclick = (e) => { if (e.target === mask) close(); };
+    document.addEventListener('keydown', function esc(e) {
+      if (e.key === 'Escape') {
+        close();
+        document.removeEventListener('keydown', esc);
+      }
+    });
     document.body.appendChild(mask);
+    requestAnimationFrame(() => mask.classList.add('show'));
+  }
+
+  function formatSize(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1024 / 1024).toFixed(2) + ' MB';
+  }
+  function flash(bar, msg) {
+    const t = el('span', 'pv-flash', msg);
+    bar.appendChild(t);
+    setTimeout(() => t.remove(), 1500);
   }
 
   // ───────────────────────── 轨迹面板 ─────────────────────────
@@ -409,7 +583,7 @@
       };
       box.appendChild(b);
     }
-    const add = el('button', 'qp add', '＋ 编辑');
+    const add = el('button', 'qp add', phrases.length ? '＋' : '＋ 常用词');
     add.title = '管理常用词';
     add.onclick = () => {
       if (window.Panels && window.Panels.openPhrases) window.Panels.openPhrases();

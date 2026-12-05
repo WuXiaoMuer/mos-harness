@@ -335,6 +335,9 @@
   flex-shrink: 0;
   align-items: center;
   overflow: visible;
+  /* 与输入框拉开间距，不再贴着 */
+  margin: 18px auto 0;
+  padding: 0 2px;
 }
 /* 模型选择：单行 + 省略号，绝不超过一行高度 */
 .model-pick {
@@ -342,6 +345,19 @@
   padding: 0 9px 0 8px;
   align-items: center;
   overflow: hidden;
+  /* 默认透明：只保留 1px 占位，避免与输入框形成"双框"错觉 */
+  border-color: transparent;
+  background: transparent;
+}
+/* 悬浮/展开时才浮出底色 */
+.model-pick:hover {
+  background: var(--bg-3);
+  border-color: var(--line);
+}
+.model-pick[aria-expanded="true"],
+.model-pick.active {
+  background: var(--bg-3);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
 .mp-body {
   display: block;
@@ -381,3 +397,25 @@
   position: relative;
   z-index: 1;
 }
+
+/* ── Agent 预设切换（与模型选择并排，位于输入框下方）── */
+.agent-pick {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 9px 0 5px;
+  border-radius: 2px; border: 1px solid transparent;
+  background: transparent; color: var(--text-2);
+  font-family: var(--font-ui); font-size: 12px;
+  cursor: pointer; max-width: 180px; min-width: 0;
+  transition: background .14s, border-color .14s;
+}
+.agent-pick:hover { background: var(--bg-3); border-color: var(--line); }
+.agent-pick[aria-expanded="true"] { background: var(--bg-3); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.ap-avatar {
+  width: 18px; height: 18px; flex: 0 0 18px;
+  display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 2px;
+  color: var(--accent); font-size: 10px; line-height: 1;
+}
+.agent-pick #agentPillLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-menu .adm-avatar { width: 24px; height: 24px; flex: 0 0 24px; font-size: 11px; border: 1px solid var(--line); border-radius: 2px; display: grid; place-items: center; color: var(--accent); background: var(--bg-3); font-family: var(--mono); }
+@media (max-width: 760px) { .agent-pick { max-width: 120px; } }

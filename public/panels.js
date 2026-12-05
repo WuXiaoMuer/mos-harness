@@ -26,8 +26,11 @@
 
   // ── 抽屉控制 ──
   const drawer = {
-    open(title, tabs, activeKey, render) {
+    open(title, tabs, activeKey, render, opts) {
       $('drawerTitle').textContent = title;
+      // opts.className：给抽屉加额外类（外观面板用它固定高度）
+      const drawerEl = $('drawer');
+      if (drawerEl) drawerEl.className = 'drawer' + (opts && opts.className ? ' ' + opts.className : '');
       const tabBar = $('drawerTabs');
       tabBar.innerHTML = '';
       drawer._tabs = tabs;
@@ -65,8 +68,6 @@
     const wrap = el('div', 'field');
     const lb = el('label');
     lb.appendChild(el('span', null, label));
-    const vEl = el('span', 'val', val == null ? '默认' : fmt ? fmt(val) : String(val));
-    lb.appendChild(vEl);
     wrap.appendChild(lb);
 
     const row = el('div', 'range-row');
@@ -84,23 +85,24 @@
     num.step = step;
     num.value = val == null ? '' : val;
     num.placeholder = '默认';
+    num.title = '留空表示使用上游默认值';
 
-    const sync = (v, fromNum) => {
+    const dec = String(step).includes('.') ? String(step).split('.')[1].length : 0;
+
+    const sync = (v) => {
       const n = v === '' ? null : Number(v);
       if (n != null) {
         rng.value = n;
-        vEl.textContent = fmt ? fmt(n) : String(n);
-      } else {
-        vEl.textContent = '默认';
+        if (fmt) num.value = fmt(n);
       }
       onChange(key, n);
     };
 
     rng.oninput = () => {
-      num.value = rng.value;
-      sync(rng.value, false);
+      num.value = Number(rng.value).toFixed(dec);
+      sync(rng.value);
     };
-    num.onchange = () => sync(num.value, true);
+    num.onchange = () => sync(num.value);
 
     row.appendChild(rng);
     row.appendChild(num);
@@ -604,12 +606,13 @@
       box.innerHTML = '';
 
       if (key === 'list') {
+        const row = el('div', 'mem-add');
         const f = el('div', 'field');
         const inp = el('input');
         inp.type = 'text';
         inp.placeholder = '新增一条记忆，如：用户偏好简洁回答';
         f.appendChild(inp);
-        box.appendChild(f);
+        row.appendChild(f);
         const add = el('button', 'btn btn-primary', '添加记忆');
         add.onclick = async () => {
           if (!inp.value.trim()) return;
@@ -617,7 +620,8 @@
           inp.value = '';
           render(key, box);
         };
-        box.appendChild(add);
+        row.appendChild(add);
+        box.appendChild(row);
 
         const spacer = el('div');
         spacer.style.height = '16px';
@@ -932,7 +936,9 @@
   async function openIdentity() {
     const get = () => {
       try {
-        return { ...DEFAULT_ID, ...JSON.parse(localStorage.getItem('moss-chat-identity') || '{}') };
+        const v = { ...DEFAULT_ID, ...JSON.parse(localStorage.getItem('moss-chat-identity') || '{}') };
+        if (v.aiName === 'MOSS' || v.aiName === 'MOSS 魔思 Agent') v.aiName = '魔思';
+        return v;
       } catch {
         return { ...DEFAULT_ID };
       }
@@ -945,7 +951,7 @@
     const DEFAULT_ID = {
       userName: '你',
       userAvatar: '🙂',
-      aiName: 'MOSS',
+      aiName: '魔思',
       aiAvatar: '🌙',
       userColor: '',
       aiColor: '',
@@ -985,11 +991,11 @@
         const inp = el('input');
         inp.type = 'text';
         inp.value = draft.aiName;
-        inp.placeholder = 'AI 名字，如 MOSS、小助手';
+        inp.placeholder = 'AI 名字，如 魔思、小助手';
         inp.style.cssText =
           'width:100%;background:var(--bg-3);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:9px 11px;font-size:14px;outline:none';
         inp.oninput = () => {
-          draft.aiName = inp.value.slice(0, 24) || 'MOSS';
+          draft.aiName = inp.value.slice(0, 24) || '魔思';
           persist();
         };
         f.appendChild(inp);
