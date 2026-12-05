@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title MOSS Chat - Stop
+title MOS 魔思 · Harness - Stop
 cd /d "%~dp0"
 
 set FOUND=0

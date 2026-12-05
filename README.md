@@ -1,16 +1,16 @@
-# MOSS Chat
+# MOS 魔思
 
-本地多配置 AI 对话工具。零依赖，单文件可执行。
+本地任务图智能体执行器，零依赖，单文件可执行。
 
-内置 MOSS 官方「限时免费」模型配置，开箱即用；也可以接任意 OpenAI / Anthropic 兼容端点。
+它不是只会聊天的窗口：接到目标后先拆任务图，再让依赖满足的节点并行执行，每个节点内部跑 ReAct 工具循环；节点输出会经过校验，失败带反思重试，最后汇总成答案。运行状态落盘，可以从中断处恢复。
 
 ## 快速开始
 
 ### 方式一：直接跑可执行文件
 
-从 [Releases](../../releases) 下载对应平台的单文件程序，双击运行，浏览器打开 http://127.0.0.1:8787
+从 [Releases](../../releases) 下载对应平台的单文件程序，双击运行，浏览器会自动打开 http://127.0.0.1:8787
 
-无需安装 Node.js。
+无需安装 Node.js。打包程序默认隐藏控制台并自动开浏览器；如果只想后台运行，加 `--no-open`。
 
 ### 方式二：源码运行
 
@@ -23,11 +23,34 @@ node server.js --open  # 启动并自动开浏览器
 
 改端口：`set PORT=9000 && node server.js`
 
+## Harness 执行器
+
+设置 → 工具与数据 → **Agent 执行器**，或直接调接口：
+
+```bash
+curl -N -X POST http://127.0.0.1:8787/api/agent/run \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"读取工作区的 notes.md，统计行数并写入 result.txt"}'
+```
+
+执行器会：
+
+1. 召回长期记忆和知识库；
+2. 把目标拆成任务 DAG；
+3. 让依赖满足的节点并行执行；
+4. 每个节点内部跑 ReAct 工具循环；
+5. 校验节点输出，不通过带修正意见重试；
+6. 汇总后输出，并把状态写到 `data/runs/`。
+
+默认全自动：跳过“需要确认”的审批，但 `deny` 规则和钩子仍然生效。完整设计见 [AGENT-EXECUTOR.md](./AGENT-EXECUTOR.md)。
+
 ## 内置配置
 
 首次启动会自动创建以下配置。**API Key 从 `.env` 读取，源码里没有任何真实密钥。**
 
 ### MOSS 官方 · 限时免费，0 积分
+
+> `MOSS-VL` 是上游模型名，不是产品名；产品名是 **MOS 魔思**。
 
 | 配置 | 模型 | 说明 |
 |---|---|---|
@@ -129,6 +152,30 @@ AI 直接操作硬件/文件的前提。**默认全部关闭，逐项白名单�
 - 导入支持拖拽 / 粘贴，同名同源自动合并
 - `__KEEP__` 会保留当前已有的 Key
 
+### 外观与界面（顶栏 ☀ / 设置 → 界面，快捷键 `Ctrl + ,`）
+
+1.4.0 起界面可以整套自定义。所有改动即时生效，并同步到服务端 `settings.ui`，换浏览器打开也是同一套外观。
+
+- **主题**：9 套内置配色。默认「魔思 · 墨黑」，另有浅色、OLED 纯黑、深色、极夜蓝、柔和紫、森林绿、暖灰米、领航员 UEE。可跟随系统深浅自动切换。
+- **颜色**：强调色可以选预设或自定义色值，作用于按钮、链接、高亮、用户气泡。按钮文字会根据底色自动选深色或白色，浅色主题下也看得清。
+- **布局**：圆角三档（直角 / 标准 / 圆润）、气泡两种（气泡 / 文档）、内容宽度四档、密度两档。消息列和输入区始终同宽对齐。
+- **字体**：字体族三选（系统默认 / 黑体优先 / 等宽），正文字号 12–20px。只用本机字体，不联网加载。
+- **背景**：内置极光 / 网格 / 渐变三种，或填一张图片地址（`https://` / `data:image/`）并调强度。有背景时侧栏、顶栏、输入区变成半透明玻璃。
+- **高级**：减少动效；自定义 CSS 直接覆盖任意选择器；外观配置可复制导出、粘贴导入。
+- **预览**：用一段示例对话实时看效果。
+- **桌面端侧栏**可折叠（`Ctrl + B`，或点侧栏右上角收起按钮），手机端仍是抽屉。
+
+1.4.1 的界面细节：
+
+- 侧栏会话按「今天 / 昨天 / 本周 / 本月 / 更早」分组，标签页改成下划线式，会话行的操作按钮只在悬停时淡入，不再挤标题。
+- 底部一栏只放模型、上下文占用、权限和参数；模型名一行显示，不重复模型 ID。
+- 空对话时输入区只留输入框，常用词和权限不占位；窗口窄于 720px 时，抽屉和弹窗铺满整屏。
+- 代码块、列表、引用之间的空行收紧，长回答不再显得松散。
+
+深链：地址后加 `#appearance` 直接打开外观面板，`#appearance=wall` 打开到「背景」tab。
+
+截图在 `docs/screenshots/`：`home-slate.png`（默认）、`home-light.png`（浅色）、`chat-slate.png`（对话与代码块）、`appearance-theme.png`（外观面板）、`settings-models.png`（模型配置）、`home-mobile.png`（手机宽度）。
+
 ## 编译
 
 ```bash
@@ -137,7 +184,7 @@ node build/build.js           # 当前平台
 node build/build.js --all     # 全部 7 个平台
 ```
 
-产物在 `dist/`，支持 Windows / Linux / macOS 的 x64 + ARM64 交叉编译。
+产物在 `dist/`，文件名是 `mos-harness-*`，支持 Windows / Linux / macOS 的 x64 + ARM64 交叉编译。
 
 带图标、版本信息、隐藏控制台窗口。详见 [BUILD.md](BUILD.md)。
 
@@ -151,11 +198,16 @@ node build/build.js --all     # 全部 7 个平台
 ## 目录结构
 
 ```
-moss-chat/
+mos-harness/
 ├── server.js             服务端（HTTP + SSE 代理 + 存储 + 限流 + 路由）
 ├── assets.js             静态资源内嵌声明（打包用）
 ├── lib/
 │   ├── tools.js          工具链 + 权限 + 审计
+│   ├── agent.js          节点内 ReAct 循环
+│   ├── executor.js       任务图执行器（规划 / 并行 / 校验 / 恢复）
+│   ├── registry.js       工具注册表
+│   ├── hooks.js          钩子
+│   ├── approval.js       审批规则
 │   ├── context.js        token 估算 + 上下文裁切
 │   ├── memory.js         长期记忆 + 知识库（BM25-lite）
 │   ├── stats.js          运行统计 + 参数规范化
@@ -167,8 +219,14 @@ moss-chat/
 │   ├── style.css
 │   ├── panels.css
 │   └── favicon.png
+├── HARNESS.md            Harness 使用说明
+├── AGENT-EXECUTOR.md     执行器架构与事件协议
 ├── test.js               端到端测试（21 项）
 ├── test-lib.js           lib 单元测试（42 项）
+├── test-harness.js       Harness 单元/集成测试（50 项）
+├── test-executor.js      任务图执行器测试（16 项）
+├── test-harness-e2e.js   Harness 端到端测试（26 项）
+├── test-toolmsg.js       工具消息协议测试（20 项）
 ├── test-features.js      新能力集成测试（32 项）
 ├── test-ui.js            DOM 层 UI 测试（32 项）
 ├── test-exe.js           编译产物测试（8 项）
@@ -193,10 +251,15 @@ moss-chat/
 服务跑起来后：
 
 ```bash
+npm run test:all       # 42+20+50+16+26 项，全部确定性用例
 node test-lib.js       # 42 项：各 lib 模块单元测试
-node test-features.js  # 32 项：参数/记忆/知识库/工具/统计/导入导出
+node test-toolmsg.js   # 20 项：工具消息协议
+node test-harness.js   # 50 项：Harness 单元/集成
+node test-executor.js  # 16 项：规划/并行/全自动工具/校验/恢复
+node test-harness-e2e.js # 26 项：Harness 端到端
+node test-features.js  # 32 项：参数/记忆/知识库/工具/统计/导入导出（需真实上游）
 node test-ui.js        # 32 项：DOM 渲染与面板交互（需 jsdom）
-node test.js           # 21 项：基础对话端到端
+node test.js           # 21 项：基础对话端到端（需真实上游）
 node test-exe.js http://127.0.0.1:8787   # 8 项：编译产物
 ```
 
@@ -218,6 +281,12 @@ node test-exe.js http://127.0.0.1:8787   # 8 项：编译产物
 | PATCH | `/api/chats/:id` | 改标题 / 绑定配置 |
 | DELETE | `/api/chats/:id` | 删除会话 |
 | POST | `/api/chat` | **对话（SSE 流式）** |
+| POST | `/api/agent/run` | **任务图执行器（SSE）** |
+| POST | `/api/agent/plan` | 生成任务 DAG |
+| GET | `/api/agent/runs` | 最近运行记录 |
+| GET | `/api/agent/run/:id` | 单次运行详情 |
+| POST | `/api/agent/resume` | 从断点恢复（SSE） |
+| GET | `/api/agent/info` | 执行器能力与预算 |
 | POST | `/api/upstream-models` | 拉取上游模型列表 |
 | GET/POST | `/api/configs/export` `/import` | 配置导入导出 |
 | GET | `/api/stats` · POST `/api/stats/reset` | 统计 |

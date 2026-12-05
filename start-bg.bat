@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 setlocal enabledelayedexpansion
-title MOSS Chat - Background
+title MOS 魔思 · Harness - Background
 cd /d "%~dp0"
 
 set "NODE_BIN="
@@ -16,7 +16,7 @@ if not defined NODE_BIN (
 )
 
 if not exist "server.js" (
-  echo server.js not found. Run from moss-chat folder.
+  echo server.js not found. Run from mos-harness folder.
   timeout /t 5 /nobreak >nul
   exit /b 1
 )
@@ -39,8 +39,8 @@ if "!RUNNING!"=="1" (
   exit /b 0
 )
 
-echo Starting MOSS Chat...
-start "moss-chat-server" /MIN "%NODE_BIN%" server.js
+echo Starting MOS 魔思...
+start "mos-harness-server" /MIN "%NODE_BIN%" server.js
 
 set /a WAIT=0
 :WAITLOOP

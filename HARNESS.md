@@ -1,6 +1,8 @@
-# Agent Harness
+# MOS Harness
 
-完整的 Agent 执行框架：工具注册、钩子拦截、审批策略、ReAct 循环、子代理、检查点。
+MOS 魔思的 Harness 层：工具注册、钩子拦截、审批策略、ReAct 循环、子代理、检查点。
+
+> 任务图执行器（规划 → 并行节点 → 校验 → 汇总 → 恢复）见 [AGENT-EXECUTOR.md](./AGENT-EXECUTOR.md)。
 
 ## 架构
 
@@ -29,6 +31,7 @@
 | `lib/hooks.js` | 钩子系统，可阻断/改写流程 |
 | `lib/approval.js` | 审批策略引擎，规则匹配 + 手动确认 |
 | `lib/agent.js` | ReAct 循环、规划器、子代理、检查点 |
+| `lib/executor.js` | 任务图执行器：DAG 规划、并行调度、校验、持久化、恢复 |
 | `lib/builtin-tools.js` | 把内置工具注册进 registry |
 | `lib/modelcall.js` | 模型调用封装（兼容流式/非流式） |
 | `lib/harness.js` | 把以上组装起来 |

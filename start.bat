@@ -1,12 +1,12 @@
 @echo off
 chcp 65001 >nul
 setlocal enabledelayedexpansion
-title MOSS Chat
+title MOS 魔思 · Harness
 cd /d "%~dp0"
 
 echo.
 echo   ============================================
-echo       MOSS Chat  -  Local AI Chat
+echo       MOS 魔思  -  Strongest Harness
 echo   ============================================
 echo.
 
@@ -27,7 +27,7 @@ if not defined NODE_BIN (
 
 if not exist "server.js" (
   echo   [ERROR] server.js not found
-  echo   Run this from the moss-chat folder
+  echo   Run this from the mos-harness folder
   echo.
   pause
   exit /b 1

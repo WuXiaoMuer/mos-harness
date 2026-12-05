@@ -19,20 +19,20 @@ const DIST = path.join(ROOT, 'dist');
 const ICONS = path.join(__dirname, 'icons');
 
 const VERSION = require(path.join(ROOT, 'package.json')).version;
-const APP_NAME = 'MOSS Chat';
+const APP_NAME = 'MOS 魔思';
 
 let BUN = 'bun';
 
 // Bun target → 产物文件名
 const TARGETS = {
-  'bun-windows-x64': 'moss-chat-win-x64.exe',
-  'bun-windows-arm64': 'moss-chat-win-arm64.exe',
-  'bun-linux-x64': 'moss-chat-linux-x64',
-  'bun-linux-arm64': 'moss-chat-linux-arm64',
-  'bun-darwin-x64': 'moss-chat-macos-x64',
-  'bun-darwin-arm64': 'moss-chat-macos-arm64',
-  'bun-linux-x64-musl': 'moss-chat-linux-x64-musl',
-  'bun-linux-arm64-musl': 'moss-chat-linux-arm64-musl',
+  'bun-windows-x64': 'mos-harness-win-x64.exe',
+  'bun-windows-arm64': 'mos-harness-win-arm64.exe',
+  'bun-linux-x64': 'mos-harness-linux-x64',
+  'bun-linux-arm64': 'mos-harness-linux-arm64',
+  'bun-darwin-x64': 'mos-harness-macos-x64',
+  'bun-darwin-arm64': 'mos-harness-macos-arm64',
+  'bun-linux-x64-musl': 'mos-harness-linux-x64-musl',
+  'bun-linux-arm64-musl': 'mos-harness-linux-arm64-musl',
 };
 
 // 本机平台对应的默认 target
@@ -78,7 +78,7 @@ function build(target) {
     if (fs.existsSync(ico)) args.push('--windows-icon=' + ico);
     args.push('--windows-title=' + APP_NAME);
     args.push('--windows-publisher=' + APP_NAME);
-    args.push('--windows-description=本地多配置 AI 对话工具');
+    args.push('--windows-description=本地任务图智能体执行器');
     args.push('--windows-version=' + VERSION + '.0');
     args.push('--windows-hide-console');
   }
@@ -115,7 +115,7 @@ function main() {
     targets = argv.filter((a) => TARGETS[a] || a.startsWith('bun-'));
   } else targets = [hostTarget()];
 
-  console.log(`\n  构建 MOSS Chat v${VERSION}`);
+  console.log(`\n  构建 MOS 魔思 v${VERSION}`);
   console.log(`  目标: ${targets.join(', ')}\n`);
 
   const results = targets.map(build);

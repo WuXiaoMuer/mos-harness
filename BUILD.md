@@ -47,13 +47,13 @@ npm run build:all    # 全部平台
 
 | Target | 产物 | 说明 |
 |---|---|---|
-| `bun-windows-x64` | `moss-chat-win-x64.exe` | Windows 64 位 |
-| `bun-windows-arm64` | `moss-chat-win-arm64.exe` | Windows ARM（骁龙本） |
-| `bun-linux-x64` | `moss-chat-linux-x64` | Linux glibc |
-| `bun-linux-arm64` | `moss-chat-linux-arm64` | Linux ARM（树莓派等） |
-| `bun-linux-x64-musl` | `moss-chat-linux-x64-musl` | Alpine 等 musl 发行版 |
-| `bun-darwin-x64` | `moss-chat-macos-x64` | Intel Mac |
-| `bun-darwin-arm64` | `moss-chat-macos-arm64` | Apple Silicon |
+| `bun-windows-x64` | `mos-harness-win-x64.exe` | Windows 64 位 |
+| `bun-windows-arm64` | `mos-harness-win-arm64.exe` | Windows ARM（骁龙本） |
+| `bun-linux-x64` | `mos-harness-linux-x64` | Linux glibc |
+| `bun-linux-arm64` | `mos-harness-linux-arm64` | Linux ARM（树莓派等） |
+| `bun-linux-x64-musl` | `mos-harness-linux-x64-musl` | Alpine 等 musl 发行版 |
+| `bun-darwin-x64` | `mos-harness-macos-x64` | Intel Mac |
+| `bun-darwin-arm64` | `mos-harness-macos-arm64` | Apple Silicon |
 
 ## Windows 图标与版本信息
 
@@ -61,10 +61,10 @@ npm run build:all    # 全部平台
 
 ```
 --windows-icon=build/icons/icon.ico
---windows-title=MOSS Chat
---windows-publisher=MOSS Chat
---windows-description=本地多配置 AI 对话工具
---windows-version=1.0.0.0
+--windows-title=MOS 魔思
+--windows-publisher=MOS 魔思
+--windows-description=本地任务图智能体执行器
+--windows-version=<package.json version>.0
 --windows-hide-console
 ```
 
@@ -73,7 +73,7 @@ npm run build:all    # 全部平台
 验证：
 
 ```powershell
-(Get-Item dist\moss-chat-win-x64.exe).VersionInfo
+(Get-Item dist\mos-harness-win-x64.exe).VersionInfo
 ```
 
 ## 静态文件怎么内嵌的
@@ -106,7 +106,7 @@ const ORDER = [['/index.html', indexHtml], ['/app.js', appJs], ...];
 可用环境变量覆盖：
 
 ```bash
-MOSS_CHAT_DATA=D:\mydata moss-chat.exe
+MOSS_CHAT_DATA=D:\mydata mos-harness.exe
 ```
 
 ## 验证内嵌是否真的生效
@@ -115,7 +115,7 @@ MOSS_CHAT_DATA=D:\mydata moss-chat.exe
 
 ```powershell
 Rename-Item public public_bak
-.\dist\moss-chat-win-x64.exe
+.\dist\mos-harness-win-x64.exe
 # 浏览器打开 http://127.0.0.1:8787 能正常显示 → 内嵌成功
 Rename-Item public_bak public
 ```
@@ -150,7 +150,7 @@ Release 会带上 `SHA256SUMS.txt`。
 
 ## 体积优化
 
-109 MB 主要是 Bun 运行时。能减的手段有限：
+110 MB 主要是 Bun 运行时。能减的手段有限：
 
 - `--minify` 已开（只省几百 KB，运行时占大头）
 - 去掉 `--sourcemap`（本来就没开）
@@ -163,7 +163,7 @@ Release 会带上 `SHA256SUMS.txt`。
 未签名的 macOS 二进制会被 Gatekeeper 拦。用户需要：
 
 ```bash
-xattr -dr com.apple.quarantine ./moss-chat-macos-arm64
+xattr -dr com.apple.quarantine ./mos-harness-macos-arm64
 ```
 
 要正经分发得配 Apple Developer 证书 + `codesign` + `notarytool`，CI 里加签名步骤。个人用不上。
@@ -171,8 +171,8 @@ xattr -dr com.apple.quarantine ./moss-chat-macos-arm64
 ## Linux 权限
 
 ```bash
-chmod +x moss-chat-linux-x64
-./moss-chat-linux-x64
+chmod +x mos-harness-linux-x64
+./mos-harness-linux-x64
 ```
 
 ## Android 说明

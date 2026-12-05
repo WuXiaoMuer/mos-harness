@@ -29,7 +29,13 @@ import notifyCss from './public/notify.css' with { type: 'file' };
 import animCss from './public/anim.css' with { type: 'file' };
 import refineCss from './public/refine.css' with { type: 'file' };
 import layoutCss from './public/layout.css' with { type: 'file' };
+import previewCss from './public/preview.css' with { type: 'file' };
+import ueeCss from './public/uee.css' with { type: 'file' };
+import appearanceCss from './public/appearance.css' with { type: 'file' };
+import releaseJs from './public/release.js' with { type: 'file' };
 import faviconPng from './public/favicon.png' with { type: 'file' };
+import logoSvg from './public/logo.svg' with { type: 'file' };
+import logoMaskSvg from './public/logo-mask.svg' with { type: 'file' };
 
 // 顺序必须与上面的 import 顺序严格一致
 const ORDER = [
@@ -57,7 +63,13 @@ const ORDER = [
   ['/anim.css', animCss],
   ['/refine.css', refineCss],
   ['/layout.css', layoutCss],
+  ['/preview.css', previewCss],
+  ['/uee.css', ueeCss],
+  ['/appearance.css', appearanceCss],
+  ['/release.js', releaseJs],
   ['/favicon.png', faviconPng],
+  ['/logo.svg', logoSvg],
+  ['/logo-mask.svg', logoMaskSvg],
 ];
 
 const BUN_PREFIX = 'B:/~BUN/root/';

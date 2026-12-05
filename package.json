@@ -1,14 +1,17 @@
 {
-  "name": "moss-chat",
-  "version": "1.2.0",
-  "description": "本地多配置 AI 对话工具，内置免费模型配置与 Agent Harness",
+  "name": "mos-harness",
+  "version": "1.4.1",
+  "description": "魔思 MOS：本地任务图智能体执行器，零依赖，单文件可执行",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js --open",
     "test": "node test.js",
+    "test:executor": "node test-executor.js",
     "test:harness": "node test-harness.js",
-    "test:all": "node test-lib.js && node test-markdown.js && node test-harness.js && node test-harness-e2e.js",
+    "test:unit": "node test-lib.js && node test-toolmsg.js && node test-gemini.js && node test-netproxy.js && node test-harness.js && node test-executor.js && node test-guard.js && node test-auth.js && node test-embeddings.js && node test-agents.js && node test-federation.js",
+    "test:e2e": "node test-auth-e2e.js && node test-guard-e2e.js && node test-admin-ui.js",
+    "test:all": "npm run test:unit && node test-harness-e2e.js",
     "icons": "python build/make_icons.py",
     "build": "node build/build.js",
     "build:all": "node build/build.js --all"
@@ -16,7 +19,7 @@
   "keywords": [
     "ai",
     "chat",
-    "moss",
+    "mos",
     "agent",
     "harness",
     "openai-compatible",

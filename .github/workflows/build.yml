@@ -42,19 +42,19 @@ jobs:
       matrix:
         include:
           - target: bun-linux-x64
-            artifact: moss-chat-linux-x64
+            artifact: mos-harness-linux-x64
           - target: bun-linux-arm64
-            artifact: moss-chat-linux-arm64
+            artifact: mos-harness-linux-arm64
           - target: bun-linux-x64-musl
-            artifact: moss-chat-linux-x64-musl
+            artifact: mos-harness-linux-x64-musl
           - target: bun-windows-x64
-            artifact: moss-chat-win-x64.exe
+            artifact: mos-harness-win-x64.exe
           - target: bun-windows-arm64
-            artifact: moss-chat-win-arm64.exe
+            artifact: mos-harness-win-arm64.exe
           - target: bun-darwin-x64
-            artifact: moss-chat-macos-x64
+            artifact: mos-harness-macos-x64
           - target: bun-darwin-arm64
-            artifact: moss-chat-macos-arm64
+            artifact: mos-harness-macos-arm64
     steps:
       - uses: actions/checkout@v4
 
@@ -74,9 +74,9 @@ jobs:
           ARGS="build --compile --minify --target=${{ matrix.target }} --outfile dist/${{ matrix.artifact }}"
           if [[ "${{ matrix.target }}" == bun-windows-* ]]; then
             ARGS="$ARGS --windows-icon=build/icons/icon.ico"
-            ARGS="$ARGS --windows-title=MOSS Chat"
-            ARGS="$ARGS --windows-description=本地多配置 AI 对话工具"
-            ARGS="$ARGS --windows-publisher=MOSS Chat"
+            ARGS="$ARGS --windows-title=MOS 魔思"
+            ARGS="$ARGS --windows-description=最强 Harness 系统"
+            ARGS="$ARGS --windows-publisher=MOS 魔思"
             ARGS="$ARGS --windows-hide-console"
           fi
           bun $ARGS server.js
@@ -113,23 +113,23 @@ jobs:
             dist/*
           generate_release_notes: true
           body: |
-            ## MOSS Chat ${{ github.ref_name }}
+            ## MOS 魔思 ${{ github.ref_name }}
 
             单文件可执行程序，无需安装 Node.js。
 
             | 平台 | 文件 |
             |---|---|
-            | Windows x64 | `moss-chat-win-x64.exe` |
-            | Windows ARM64 | `moss-chat-win-arm64.exe` |
-            | Linux x64 | `moss-chat-linux-x64` |
-            | Linux ARM64 | `moss-chat-linux-arm64` |
-            | macOS Intel | `moss-chat-macos-x64` |
-            | macOS Apple Silicon | `moss-chat-macos-arm64` |
+            | Windows x64 | `mos-harness-win-x64.exe` |
+            | Windows ARM64 | `mos-harness-win-arm64.exe` |
+            | Linux x64 | `mos-harness-linux-x64` |
+            | Linux ARM64 | `mos-harness-linux-arm64` |
+            | macOS Intel | `mos-harness-macos-x64` |
+            | macOS Apple Silicon | `mos-harness-macos-arm64` |
 
             运行后访问 http://127.0.0.1:8787
 
             **macOS / Linux 需要赋予执行权限：**
             ```bash
-            chmod +x moss-chat-*
-            ./moss-chat-linux-x64
+            chmod +x mos-harness-*
+            ./mos-harness-linux-x64
             ```
