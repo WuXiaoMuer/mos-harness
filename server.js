@@ -35,7 +35,6 @@ const emblib = require('./lib/embeddings');
 const agentslib = require('./lib/agents');
 const fedlib = require('./lib/federation');
 let reindexJob = null;
-const { GenericProxy } = require('./lib/netproxy');
 const { createHarness } = require('./lib/harness');
 const { callModel: harnessCallModel } = require('./lib/modelcall');
 
@@ -116,13 +115,10 @@ const HARNESS = createHarness({
 });
 const { registry: TOOL_REG, hooks: HOOKS, approval: APPROVAL, agent: AGENT, executor: EXECUTOR } = HARNESS;
 
-// 网络代理节点管理（Gemini 这类需要特定地区的服务用）
-// 控制接口密钥只从 PROXY_SECRET 读取，不设默认值；未配置时 代理 相关功能返回明确提示
-const PROXY = new GenericProxy({
-  proxyPort: Number(process.env.PROXY_PORT) || 7890,
-  port: Number(process.env.PROXY_API_PORT) || 9097,
-  secret: process.env.PROXY_SECRET || '',
-});
+// 通用网络代理（Gemini 这类对出口地区有要求的服务需要）。
+// 代理地址只从 MOSS_CHAT_PROXY 读取，不设默认值；MOS 不关心代理后面是什么软件。
+const NETPROXY = require('./lib/netproxy');
+NETPROXY.configure(process.env.MOSS_CHAT_PROXY || '');
 
 // 让 toolslib.callTool 能执行 registry 里的插件工具
 toolslib.attachRegistry(TOOL_REG, WORKSPACE);
@@ -369,9 +365,9 @@ function defaultConfigs() {  const base = 'https://api.mosi.cn';
       concurrency: 3,
       timeoutMs: 120000,
       contextBudget: 128000,
-      proxy: PROXY_URL || 'http://127.0.0.1:7890',
-      autoNode: true,
-      note: 'Gemini 3 Flash 预览版。需要代理，出口 IP 须为支持地区。。',
+      // 代理地址不设默认值：用户在 .env 里配 MOSS_CHAT_PROXY 才走代理
+      proxy: PROXY_URL,
+      note: 'Gemini 3 Flash 预览版。部分地区需要走代理访问，请在 .env 中配置 MOSS_CHAT_PROXY（任意 HTTP 代理地址均可）。',
     }),
     mk({
       name: 'Gemini · Flash Latest',
@@ -383,9 +379,8 @@ function defaultConfigs() {  const base = 'https://api.mosi.cn';
       concurrency: 3,
       timeoutMs: 120000,
       contextBudget: 128000,
-      proxy: PROXY_URL || 'http://127.0.0.1:7890',
-      autoNode: true,
-      note: 'Gemini Flash 最新版（官方别名，自动指向当前可用的 flash 模型）。',
+      proxy: PROXY_URL,
+      note: 'Gemini Flash 最新版（官方别名，自动指向当前可用的 flash 模型）。需要时配置 MOSS_CHAT_PROXY 走代理。',
     }),
   ];
   return { activeId: list[0].id, configs: list };
@@ -863,23 +858,18 @@ async function callResponses(cfg, history, signal, handlers) {
 async function callGemini(cfg, history, signal, handlers) {
   const gem = require('./lib/gemini');
 
-  // Gemini 对出口地区极敏感：先用 代理 确保当前节点可用
-  if (cfg.proxy && cfg.autoNode !== false) {
+  // 若配置了代理，失败时用 netproxy 诊断，给用户可操作的提示。不做任何自动切换出口的动作。
+  const diagnose = async (err) => {
+    if (!cfg.proxy) return err?.message || '未知错误';
     try {
-      const ready = await PROXY.ensureGood();
-      if (!ready.ok) {
-        throw new Error(
-          '代理节点不可用：' + ready.error +
-          '\n请检查代理是否运行，或手动切换节点。' +
-          '\n当前节点：' + (ready.current || '未知')
-        );
+      const st = await NETPROXY.status({ force: true });
+      if (!st.ok && st.diagnosis) return st.diagnosis.message;
+      if (st.ok && st.region) {
+        return `代理可用（出口 ${st.region}），但目标拒绝了请求。该服务可能不支持此地区的出口 IP，请在你自己的代理工具里更换出口后重试。\n原始错误：${err?.message || ''}`;
       }
-      handlers.onNotice?.({ type: 'proxy_node', node: ready.node, cached: ready.cached });
-    } catch (e) {
-      if (/代理节点不可用/.test(e.message)) throw e;
-      // 代理 管理失败不阻断（可能用户自己配了别的代理）
-    }
-  }
+    } catch { /* 诊断失败不影响 */ }
+    return err?.message || '未知错误';
+  };
 
   const stream = cfg.streamMode !== 'nonstream';
   const url = gem.buildUrl(cfg, stream);
@@ -896,29 +886,23 @@ async function callGemini(cfg, history, signal, handlers) {
   try {
     res = await doCall();
   } catch (e) {
-    if (cfg.proxy && cfg.autoNode !== false) {
-      const fo = await PROXY.failover();
-      if (fo.ok) {
-        handlers.onNotice?.({ type: 'proxy_failover', from: fo.from, to: fo.node });
-        res = await doCall();
-      } else throw e;
-    } else throw e;
+    if (e?.name === 'AbortError' || signal?.aborted) throw e;
+    const hint = await diagnose(e);
+    throw new Error(`请求失败：${hint}`);
   }
 
-  // 地区被拒：换节点重试
-  if (res.status === 400 && cfg.proxy && cfg.autoNode !== false) {
+  // 地区被拒：给出明确提示，由用户自行更换出口
+  if (res.status === 400) {
     const txt = await res.text().catch(() => '');
     if (/not supported|FAILED_PRECONDITION/i.test(txt)) {
-      const fo = await PROXY.failover();
-      if (fo.ok) {
-        handlers.onNotice?.({ type: 'proxy_failover', from: fo.from, to: fo.node, reason: '地区不支持' });
-        res = await doCall();
-      } else {
-        throw new Error('Gemini 地区受限，且没有其他可用节点。请在代理工具里手动切换节点。');
-      }
-    } else {
-      throw new Error('上游 HTTP 400: ' + txt.slice(0, 400));
+      const st = cfg.proxy ? await NETPROXY.status().catch(() => null) : null;
+      const where = st?.ok && st.region ? `（当前出口：${st.region}）` : '';
+      throw new Error(
+        `该服务不支持当前出口 IP 所在地区${where}。` +
+        (cfg.proxy ? '请在你自己的代理工具里更换出口后重试。' : '请在 .env 中配置 MOSS_CHAT_PROXY 走代理。')
+      );
     }
+    throw new Error('上游 HTTP 400: ' + txt.slice(0, 400));
   }
 
   if (!res.ok) {
@@ -1007,20 +991,27 @@ async function fetchWithProxy(url, opts, cfg) {
   const host = u.hostname;
   const port = u.port || (isHttps ? 443 : 80);
   const p = new URL(proxy);
+  const proxyPort = p.port || (p.protocol === 'https:' ? 443 : 80);
+  // 代理认证：http://user:pass@host:port → Proxy-Authorization: Basic
+  const proxyHeaders = { Host: host + ':' + port };
+  if (p.username) {
+    proxyHeaders['Proxy-Authorization'] = 'Basic ' + Buffer.from(`${decodeURIComponent(p.username)}:${decodeURIComponent(p.password)}`).toString('base64');
+  }
 
   return new Promise((resolve, reject) => {
     const conn = httpMod.request({
       host: p.hostname,
-      port: p.port || 8080,
+      port: proxyPort,
       method: 'CONNECT',
       path: host + ':' + port,
-      headers: { Host: host + ':' + port },
+      headers: proxyHeaders,
     });
 
     conn.on('connect', (res, rawSocket) => {
       if (res.statusCode !== 200) {
         rawSocket.destroy();
-        reject(new Error('代理 CONNECT 失败: ' + res.statusCode));
+        const hint = res.statusCode === 407 ? '（代理要求认证，请在地址中带上 user:pass）' : '';
+        reject(new Error('代理 CONNECT 失败: ' + res.statusCode + hint));
         return;
       }
 
@@ -2421,49 +2412,14 @@ async function handleAgentResume(req, res) {
   if (!res.writableEnded) res.end();
 }
 
-  // ═════════ 网络代理节点管理 ═════════
-  if (p === '/api/proxy/status' && method === 'GET') {
-    const ok = await PROXY.available();
-    const cur = ok ? await PROXY.current() : null;
-    const group = ok ? await PROXY.findGroup() : null;
-    // 不可用时附带诊断，告诉用户是 代理 没开、端口不对、还是没配 PROXY_SECRET
-    const diag = ok ? null : await PROXY.diagnose();
-    return sendJson(res, 200, {
-      ok, available: ok, group, current: cur,
-      proxyUrl: PROXY.proxyUrl,
-      goodNodes: PROXY.goodNodes || [],
-      lastProbe: PROXY.lastProbe || null,
-      hasSecret: !!PROXY.secret,
-      ...(diag ? { diagnosis: diag } : {}),
-    });
+  // ═════════ 网络代理状态 ═════════
+  // 只读：告诉用户代理通不通、出口在哪个地区。不做任何代理软件内部操作。
+  if (p === '/api/netproxy/status' && method === 'GET') {
+    const st = await NETPROXY.status({ force: url.searchParams.get('force') === '1' });
+    return sendJson(res, 200, { ok: true, ...st });
   }
 
-  if (p === '/api/proxy/probe' && method === 'POST') {
-    try {
-      const good = await PROXY.probeAll();
-      return sendJson(res, 200, { ok: true, nodes: good, count: good.length });
-    } catch (e) {
-      return sendJson(res, 500, { ok: false, error: e.message });
-    }
-  }
-
-  if (p === '/api/proxy/ensure' && method === 'POST') {
-    try {
-      const r = await PROXY.ensureGood();
-      return sendJson(res, r.ok ? 200 : 503, r);
-    } catch (e) {
-      return sendJson(res, 500, { ok: false, error: e.message });
-    }
-  }
-
-  if (p === '/api/proxy/switch' && method === 'POST') {
-    const body = await readBody(req);
-    if (!body.node) return sendJson(res, 400, { ok: false, error: '缺少 node' });
-    const r = await PROXY.switchTo(body.node);
-    return sendJson(res, r.ok ? 200 : 500, r);
-  }
-
-// ═════════ Agent Harness API ═════════
+  // ═════════ Agent Harness API ═════════
   // 工具清单
   if (p === '/api/harness/tools' && method === 'GET') {
     const perms = await toolslib.loadPerms();

@@ -62,4 +62,3 @@ build/test-uee.js
 build/uee-shot.png
 build/probe-*.js
 build/dbg-*.js
-build/test-netproxy-nosecret.js

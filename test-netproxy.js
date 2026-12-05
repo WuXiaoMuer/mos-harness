@@ -1,171 +1,92 @@
 'use strict';
-/**
- * 网络代理管理测试（不依赖真实 代理，用 mock HTTP 服务）
- */
+// NetProxy 通用网络代理测试：解析 / 隧道 / 认证 / 诊断 / 状态缓存（不依赖真实代理）
+process.env.MOSS_CHAT_DATA = require('path').join(require('os').tmpdir(), 'moss-netproxy-test-' + Date.now());
 const http = require('http');
-const { GenericProxy } = require('./lib/netproxy');
+const net = require('net');
+const N = require('./lib/netproxy');
 
-let pass = 0;
-let fail = 0;
-const ck = (n, c, x = '') => {
-  c ? (pass++, console.log(`  ✓ ${n}${x ? '  ' + x : ''}`)) : (fail++, console.log(`  ✗ ${n}${x ? '  ' + x : ''}`));
-};
+let pass = 0, fail = 0;
+const t = (n, c, x) => { c ? pass++ : fail++; console.log((c ? '  ✓ ' : '  ✗ ') + n, c ? '' : (() => { try { return JSON.stringify(x).slice(0, 200); } catch { return String(x); } })()); };
 
-// ── mock 代理控制 API ──
-const PROXIES = {
-  GLOBAL: { type: 'Selector', now: 'DIRECT', all: ['DIRECT', 'REJECT'] },
-  '测试机场.VIP': {
-    type: 'Selector',
-    now: '美国-节点A-gemini',
-    all: [
-      '美国-节点A-gemini',
-      '美国-节点B-gemini',
-      '日本-节点C',
-      '节点A',
-      '✅官网续费xxx',
-      '🎉返佣xxx',
-    ],
-  },
-  '另一个组': {
-    type: 'Fallback',
-    now: '节点X',
-    all: ['节点X', '节点Y'],
-  },
-};
-
-let switchCalls = [];
-let delayBehavior = {}; // node → ms 或 null
-
-const mock = http.createServer((req, res) => {
-  const url = new URL(req.url, 'http://x');
-  const p = url.pathname;
-  const auth = req.headers.authorization;
-
-  if (auth !== 'Bearer test123') {
-    res.writeHead(401);
-    res.end('{"error":"unauthorized"}');
-    return;
-  }
-
-  if (p === '/proxies' && req.method === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ proxies: PROXIES }));
-    return;
-  }
-
-  // PUT /proxies/{name} 切换
-  const mSwitch = /^\/proxies\/([^/]+)$/.exec(p);
-  if (mSwitch && req.method === 'PUT') {
-    let b = '';
-    req.on('data', (c) => (b += c));
-    req.on('end', () => {
-      const name = decodeURIComponent(mSwitch[1]);
-      const body = JSON.parse(b || '{}');
-      switchCalls.push({ group: name, node: body.name });
-      if (PROXIES[name]) PROXIES[name].now = body.name;
-      res.writeHead(204);
-      res.end();
-    });
-    return;
-  }
-
-  // GET /proxies/{name}/delay
-  const mDelay = /^\/proxies\/([^/]+)\/delay$/.exec(p);
-  if (mDelay && req.method === 'GET') {
-    const name = decodeURIComponent(mDelay[1]);
-    const ms = delayBehavior[name];
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(ms ? { delay: ms } : { message: 'timeout' }));
-    return;
-  }
-
-  res.writeHead(404);
-  res.end('{}');
-});
+/** 起一个 mock HTTP 代理：只处理 CONNECT，按模式回应。tunnel() 只看 CONNECT 的状态码，不需要真 TLS 上游 */
+function mockProxy({ requireAuth = null, reply = 200 } = {}) {
+  const seen = [];
+  const srv = http.createServer((req, res) => { res.writeHead(405); res.end(); });
+  srv.on('connect', (req, clientSock) => {
+    seen.push({ path: req.url, auth: req.headers['proxy-authorization'] });
+    if (requireAuth !== null && req.headers['proxy-authorization'] !== 'Basic ' + Buffer.from(requireAuth).toString('base64')) {
+      clientSock.write('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n'); clientSock.destroy(); return;
+    }
+    if (reply !== 200) { clientSock.write(`HTTP/1.1 ${reply} Bad\r\n\r\n`); clientSock.destroy(); return; }
+    clientSock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+    // 隧道"建立"后不回任何数据；tunnel() 在收到 200 时即判定成功并主动关闭
+    clientSock.on('error', () => {});
+    clientSock.on('data', () => {});
+  });
+  return new Promise((r) => srv.listen(0, '127.0.0.1', () => r({ srv, port: srv.address().port, seen })));
+}
 
 (async () => {
-  await new Promise((r) => mock.listen(19097, r));
-  console.log('  mock 代理 启动 :19097');
+  console.log('【1】解析');
+  let p = N.parseProxy('http://127.0.0.1:7890');
+  t('host/port', p && p.host === '127.0.0.1' && p.port === 7890 && p.auth === null);
+  p = N.parseProxy('http://user:p%40ss@proxy.local:8080');
+  t('认证信息 base64', p && p.auth === Buffer.from('user:p@ss').toString('base64') && p.port === 8080);
+  p = N.parseProxy('http://proxy.local');
+  t('http 默认 80', p && p.port === 80);
+  p = N.parseProxy('https://proxy.local');
+  t('https 默认 443', p && p.port === 443 && p.secure);
+  t('socks5 不支持 → null', N.parseProxy('socks5://127.0.0.1:1080') === null);
+  t('非法 → null', N.parseProxy('not a url') === null);
 
-  const cm = new GenericProxy({
-    host: '127.0.0.1',
-    port: 19097,
-    proxyPort: 7890,
-    secret: 'test123',
-    probeUrl: 'https://example.com/models',
-  });
+  console.log('【2】未配置');
+  N.configure('');
+  t('enabled=false', N.enabled() === false);
+  const st0 = await N.status();
+  t('状态提示去配置', st0.enabled === false && /MOSS_CHAT_PROXY/.test(st0.message));
+  N.configure('garbage');
+  const stBad = await N.status();
+  t('无效地址提示', stBad.ok === false && /无效/.test(stBad.message));
 
-  console.log('\n【1】可用性');
-  ck('控制接口可达', await cm.available());
-  const badCm = new GenericProxy({ port: 19999, secret: 'x' });
-  ck('端口不通返回 false', !(await badCm.available()));
+  console.log('【3】隧道 + 诊断');
+  N.configure('http://127.0.0.1:1');  // 没人监听
+  let st = await N.status();
+  t('拒绝连接 → ok=false', st.ok === false);
+  t('诊断 reason=refused', st.diagnosis?.reason === 'refused' && /拒绝连接/.test(st.diagnosis.message), st.diagnosis);
+  const r1 = N.redact('http://user:secret@1.2.3.4:8080');
+  t('redact 脱敏', r1 === 'http://***@1.2.3.4:8080');
+  t('redact 无认证不变', N.redact('http://1.2.3.4:8080') === 'http://1.2.3.4:8080');
 
-  console.log('\n【2】组选择');
-  const group = await cm.findGroup();
-  ck('选中含 gemini 节点的组', group === '测试机场.VIP', group);
-  ck('跳过了 GLOBAL', group !== 'GLOBAL');
+  const authProxy = await mockProxy({ requireAuth: 'u:p', reply: 407 });
+  N.configure(`http://127.0.0.1:${authProxy.port}`);
+  st = await N.status();
+  t('407 → 诊断 auth', st.ok === false && st.diagnosis?.reason === 'auth', st.diagnosis);
+  N.configure(`http://u:p@127.0.0.1:${authProxy.port}/x`);
+  await N.status({ force: true });
+  t('带认证时发送 Proxy-Authorization', authProxy.seen.some((s) => s.auth === 'Basic ' + Buffer.from('u:p').toString('base64')), authProxy.seen);
+  t('CONNECT 路径为目标 host:port', authProxy.seen.some((s) => s.path === 'www.gstatic.com:443'));
 
-  console.log('\n【3】候选节点');
-  const cands = await cm.candidates();
-  ck('过滤掉了续费广告', !cands.some((n) => /续费|返佣/.test(n)), cands.join(','));
-  ck('保留了正常节点', cands.length >= 3, `${cands.length} 个`);
+  const okProxy = await mockProxy({ reply: 200 });
+  N.configure(`http://127.0.0.1:${okProxy.port}`);
+  st = await N.status({ force: true, timeoutMs: 1500 });
+  t('隧道 200 → ok=true', st.ok === true && typeof st.latencyMs === 'number', st);
+  t('egress 失败不致命', st.egress === null || typeof st.egress === 'object');
+  const before = st;
+  const st2 = await N.status();
+  t('60s 内走缓存', st2.cached === true && st2.ok === before.ok);
+  const st3 = await N.status({ force: true });
+  t('force 绕过缓存', st3.cached === undefined);
 
-  console.log('\n【4】当前节点');
-  ck('读取当前节点', (await cm.current()) === '美国-节点A-gemini');
+  console.log('【4】其他诊断分支');
+  t('dns', N.diagnoseError('ENOTFOUND', { host: 'x' }).reason === 'dns');
+  t('timeout', N.diagnoseError('timeout', { host: 'x', port: 1 }).reason === 'timeout');
+  t('proxy_http_502', N.diagnoseError('proxy_http_502', { host: 'x' }).reason === 'proxy_http' && /HTTP 502/.test(N.diagnoseError('proxy_http_502', {}).message));
+  t('unknown', N.diagnoseError('EWEIRD', {}).reason === 'EWEIRD');
+  t('proxyUrl', N.proxyUrl().includes('127.0.0.1'));
 
-  console.log('\n【5】切换节点');
-  const sw = await cm.switchTo('日本-节点C');
-  ck('切换成功', sw.ok);
-  ck('记录到调用', switchCalls.some((c) => c.node === '日本-节点C'));
-  ck('当前节点已变', (await cm.current()) === '日本-节点C');
-
-  console.log('\n【6】延迟测试');
-  delayBehavior['美国-节点A-gemini'] = 800;
-  delayBehavior['日本-节点C'] = null; // 超时
-  ck('延迟可读', (await cm.delay('美国-节点A-gemini')) === 800);
-  ck('超时返回 null', (await cm.delay('日本-节点C')) === null);
-
-  console.log('\n【7】proxyUrl 用代理端口');
-  ck('proxyUrl 是 7890', cm.proxyUrl === 'http://127.0.0.1:7890', cm.proxyUrl);
-  ck('不是控制端口 19097', !cm.proxyUrl.includes('19097'));
-
-  console.log('\n【8】坏密钥被拒');
-  const badAuth = new GenericProxy({ port: 19097, secret: 'wrong' });
-  ck('401 视为不可用', !(await badAuth.available()));
-
-  console.log('\n【9】缓存机制');
-  cm.goodNodes = [{ node: '美国-节点A-gemini', ms: 500 }];
-  cm.lastProbe = Date.now();
-  const cur = await cm.current();
-  cm.group = '测试机场.VIP';
-  await cm.switchTo('美国-节点A-gemini');
-  cm.goodNodes = [{ node: '美国-节点A-gemini', ms: 500 }];
-  cm.lastProbe = Date.now();
-  ck('缓存在有效期内', Date.now() - cm.lastProbe < cm.probeCacheMs);
-
-  console.log('\n【10】failover 无备选');
-  cm.goodNodes = [{ node: '美国-节点A-gemini', ms: 500 }];
-  await cm.switchTo('美国-节点A-gemini');
-  const fo = await cm.failover();
-  ck('只有一个节点时 failover 失败', !fo.ok, fo.error || '');
-
-  console.log('\n【11】failover 有备选');
-  cm.goodNodes = [
-    { node: '美国-节点A-gemini', ms: 500 },
-    { node: '节点A', ms: 900 },
-  ];
-  await cm.switchTo('美国-节点A-gemini');
-  const fo2 = await cm.failover();
-  ck('切到了备选节点', fo2.ok && fo2.node === '节点A', fo2.node || fo2.error);
-
-  console.log('\n════════════════════════════');
-  console.log(`  通过 ${pass} / 失败 ${fail}`);
-  console.log('════════════════════════════\n');
-
-  mock.close();
+  console.log(`\n${'═'.repeat(46)}\n  通过 ${pass} / 失败 ${fail}\n${'═'.repeat(46)}`);
+  authProxy.srv.close(); okProxy.srv.close();
+  require('fs').rmSync(process.env.MOSS_CHAT_DATA, { recursive: true, force: true });
+  await new Promise((r) => setTimeout(r, 300));
   process.exit(fail ? 1 : 0);
-})().catch((e) => {
-  console.error('测试异常:', e);
-  mock.close();
-  process.exit(1);
-});
+})().catch((e) => { console.error(e); process.exit(1); });
