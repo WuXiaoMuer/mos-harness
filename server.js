@@ -1,6 +1,6 @@
 'use strict';
 /**
- * MOSS Chat - 本地多配置 AI 对话工具
+ * MOS 魔思 - 本地任务图智能体
  * 零依赖：仅使用 Node.js 内置模块（需 Node 18+，实测 Node 24）
  */
 const http = require('http');
@@ -9,6 +9,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
+const zlib = require('zlib');
 
 // Windows 控制台默认 GBK，中文会乱码；切成 UTF-8
 try {
@@ -28,6 +29,12 @@ const toolslib = require('./lib/tools');
 const docslib = require('./lib/docs');
 const { TaskTrace, saveTask, extractFiles } = require('./lib/tasks');
 const retrylib = require('./lib/retry');
+const guard = require('./lib/guard');
+const authlib = require('./lib/auth');
+const emblib = require('./lib/embeddings');
+const agentslib = require('./lib/agents');
+const fedlib = require('./lib/federation');
+let reindexJob = null;
 const { GenericProxy } = require('./lib/netproxy');
 const { createHarness } = require('./lib/harness');
 const { callModel: harnessCallModel } = require('./lib/modelcall');
@@ -77,11 +84,13 @@ try {
 }
 
 // 数据目录：MOSS_CHAT_DATA 可覆盖；缺省放在可执行文件同级 data/
+const IS_PACKED =
+  EMBEDDED_MODE ||
+  /[\\/](moss-chat|moss-agent|mos-harness|mos|MOSS Chat|MOSS 魔思 Agent|MOSS Agent)(?:-[^\\/]*)?(\.exe)?$/i.test(process.execPath || '');
 const dataRoot = (() => {
   if (process.env.MOSS_CHAT_DATA) return path.resolve(process.env.MOSS_CHAT_DATA);
   // 打包后 process.execPath 指向 exe，取它所在目录
-  const isPacked = EMBEDDED_MODE || /[\\/](moss-chat|MOSS Chat)(\.exe)?$/i.test(process.execPath || '');
-  const base = isPacked ? path.dirname(process.execPath) : ROOT;
+  const base = IS_PACKED ? path.dirname(process.execPath) : ROOT;
   return path.join(base, 'data');
 })();
 const DATA_DIR = dataRoot;
@@ -91,15 +100,21 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
 
 // ── Agent Harness ──
-const WORKSPACE = process.env.MOSS_CHAT_WORKSPACE
-  ? path.resolve(process.env.MOSS_CHAT_WORKSPACE)
-  : path.join(os.homedir(), 'MOSS-Chat-Workspace');
+const LEGACY_WORKSPACE = path.join(os.homedir(), 'MOSS-Chat-Workspace');
+const DEFAULT_WORKSPACE = fs.existsSync(LEGACY_WORKSPACE)
+  ? LEGACY_WORKSPACE
+  : path.join(os.homedir(), 'MOS-Workspace');
+const WORKSPACE = process.env.MOS_CHAT_WORKSPACE
+  ? path.resolve(process.env.MOS_CHAT_WORKSPACE)
+  : process.env.MOSS_CHAT_WORKSPACE
+    ? path.resolve(process.env.MOSS_CHAT_WORKSPACE)
+    : DEFAULT_WORKSPACE;
 const HARNESS = createHarness({
   dataDir: DATA_DIR,
   workspace: WORKSPACE,
   callModel: (cfg, messages, opts) => harnessCallModel(cfg, messages, opts),
 });
-const { registry: TOOL_REG, hooks: HOOKS, approval: APPROVAL, agent: AGENT } = HARNESS;
+const { registry: TOOL_REG, hooks: HOOKS, approval: APPROVAL, agent: AGENT, executor: EXECUTOR } = HARNESS;
 
 // 网络代理节点管理（Gemini 这类需要特定地区的服务用）
 const PROXY = new GenericProxy({
@@ -114,6 +129,12 @@ toolslib.attachRegistry(TOOL_REG, WORKSPACE);
 // ───────────────────────── 工具函数 ─────────────────────────
 const uid = (p = '') => p + crypto.randomBytes(8).toString('hex');
 
+// 会话列表元数据缓存：按「文件 mtime + 大小」判断是否失效，避免每次刷新侧栏都全量读会话
+const chatMetaCache = new Map();
+// 配置缓存：配置只在写接口里变更，读路径不必每次解析 + 跑迁移
+let configCache = null;
+let configInflight = null;
+
 async function readJson(file, fallback) {
   try {
     return JSON.parse(await fsp.readFile(file, 'utf8'));
@@ -122,10 +143,15 @@ async function readJson(file, fallback) {
   }
 }
 
-async function writeJson(file, data) {
+// 会话文件只在磁盘上存一份紧凑 JSON：少一半体积，序列化也更快
+async function writeJson(file, data, opts = {}) {
+  const pretty = opts.pretty !== false;
   const tmp = file + '.tmp';
-  await fsp.writeFile(tmp, JSON.stringify(data, null, 2), 'utf8');
+  await fsp.writeFile(tmp, pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data), 'utf8');
   await fsp.rename(tmp, file);
+  // 写入后让相关缓存失效，避免下一次读列表时拿到旧元数据/旧配置
+  if (file.startsWith(CHAT_DIR + path.sep)) chatMetaCache.delete(file);
+  if (file === CONFIG_FILE) configCache = null;
 }
 
 // ───────────────────────── 默认配置 ─────────────────────────
@@ -136,9 +162,83 @@ const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || '';
 const ZHIPU_KEY = process.env.ZHIPU_API_KEY || '';
 const GEMINI_KEY = process.env.GEMINI_API_KEY || '';
 const PROXY_URL = process.env.MOSS_CHAT_PROXY || '';
+// 发布模式：MOSS_CHAT_RELEASE=1 时不内置任何模型供应商，只保留「接入中转站」引导。
+// 适合对外分发：用户自带 Key / 中转站地址，项目方通过中转站推广、广告位、爱发电获得收益。
+const RELEASE_MODE = /^(1|true|yes)$/i.test(process.env.MOSS_CHAT_RELEASE || '');
 
-function defaultConfigs() {
-  const base = 'https://api.mosi.cn';
+// ───────────────────────── Guard helpers ─────────────────────────
+/** 把外部文本（记忆/知识库/网页）隔离后注入上下文 */
+function guardIsolate(text, source, meta = {}) {
+  try {
+    const { text: isolated, scan } = guard.isolate(String(text ?? ''), { source, maxChars: 12000 });
+    if (scan.level !== 'none') {
+      guard.recordScan(scan, { ...meta, phase: meta.phase || source });
+      if (scan.level === 'high' || scan.level === 'critical') {
+        console.warn(`[guard] ${source} 注入告警 level=${scan.level} signals=${scan.signals.join(',')}`);
+      }
+    }
+    return isolated;
+  } catch {
+    return String(text ?? '');
+  }
+}
+
+/** 工具输出 → 模型可见的安全文本 */
+function guardToolContent(text, toolName, maxChars = 8000, meta = {}) {
+  try {
+    let s = String(text ?? '');
+    if (s.length > maxChars) s = s.slice(0, maxChars) + '…[truncated]';
+    const { text: isolated, scan } = guard.isolate(s, { source: 'tool', id: toolName, maxChars });
+    if (scan.level !== 'none') guard.recordScan(scan, { ...meta, tool: toolName, phase: 'tool-result' });
+    return isolated;
+  } catch {
+    return String(text ?? '').slice(0, maxChars);
+  }
+}
+
+/** 工具执行前的 Guard 门禁：白名单 / 越界 / 危险命令 / SSRF / 参数注入 */
+async function guardGate(toolName, args, meta = {}) {
+  try {
+    await guard.loadPolicy();
+    const workspace = toolslib.workdir();
+    if (!guard.toolAllowed(toolName)) {
+      await guard.recordBlock(toolName, args, { severity: 'high', reason: `strict 模式：工具「${toolName}」不在白名单` }, meta);
+      return { ok: false, reason: `strict 模式下工具「${toolName}」未被允许` };
+    }
+    const av = guard.checkAction(toolName, args, { workspace });
+    if (!av.ok) {
+      await guard.recordBlock(toolName, args, av, meta);
+      return av;
+    }
+    const argScan = guard.scan(JSON.stringify(args || {}), { source: 'tool' });
+    if (guard.decide(argScan)) {
+      await guard.recordScan(argScan, { ...meta, tool: toolName, phase: 'args' });
+      return { ok: false, reason: `参数含疑似注入（${argScan.signals.join(', ')}）`, severity: 'high' };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: true }; // guard 自身故障不阻塞业务
+  }
+}
+
+/** 目录总大小（字节） */
+async function dirSize(dir) {
+  let total = 0;
+  const walk = async (d, depth) => {
+    if (depth > 6) return;
+    let entries;
+    try { entries = await fsp.readdir(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const fp = path.join(d, e.name);
+      if (e.isDirectory()) await walk(fp, depth + 1);
+      else if (e.isFile()) { try { total += (await fsp.stat(fp)).size; } catch {} }
+    }
+  };
+  await walk(dir, 0);
+  return total;
+}
+
+function defaultConfigs() {  const base = 'https://api.mosi.cn';
   const mk = (o) => ({
     id: uid('cfg_'),
     baseUrl: base,
@@ -168,6 +268,25 @@ function defaultConfigs() {
     createdAt: new Date().toISOString(),
     ...o,
   });
+
+  // ── 发布模式：零内置模型，只给一个中转站引导 ──
+  if (RELEASE_MODE) {
+    const list = [
+      mk({
+        name: '接入中转站 / 自有 API',
+        model: '',
+        baseUrl: '',
+        apiKey: '',
+        protocol: 'openai-chat',
+        usable: false,
+        isDefault: true,
+        note: '本版本不内置模型。请填入 OpenAI 兼容中转站地址、模型名与 Key；也可在「添加模型」中选择 Gemini / Anthropic 协议。',
+        kind: 'relay-guide',
+      }),
+    ];
+    return { activeId: list[0].id, configs: list };
+  }
+
   const list = [
     mk({
       name: 'Nex-N2.6 · 免费多模态',
@@ -272,6 +391,20 @@ function defaultConfigs() {
 }
 
 async function loadConfigs() {
+  const stamp = await fsp.stat(CONFIG_FILE).catch(() => null);
+  if (stamp && configCache && configCache.mtimeMs === stamp.mtimeMs && configCache.size === stamp.size) {
+    // 返回副本：调用方可能就地修改后保存，不能污染缓存
+    return structuredClone(configCache.st);
+  }
+  if (!configInflight) {
+    configInflight = loadConfigsInner().finally(() => {
+      configInflight = null;
+    });
+  }
+  return structuredClone(await configInflight);
+}
+
+async function loadConfigsInner() {
   let st = await readJson(CONFIG_FILE, null);
   const defaults = defaultConfigs();
 
@@ -374,6 +507,8 @@ async function loadConfigs() {
       await writeJson(CONFIG_FILE, st);
     }
   }
+  const stamp = await fsp.stat(CONFIG_FILE).catch(() => null);
+  if (stamp) configCache = { mtimeMs: stamp.mtimeMs, size: stamp.size, st };
   return st;
 }
 
@@ -1236,28 +1371,57 @@ const chatFile = (id) => path.join(CHAT_DIR, `${id}.json`);
 const TRASH_DIR = path.join(DATA_DIR, 'trash');
 const trashFile = (id) => path.join(TRASH_DIR, `${id}.json`);
 
+function chatMeta(c) {
+  // 未读标记：最后一条是助手消息且用户还没查看
+  const msgs = c.messages || [];
+  const last = msgs[msgs.length - 1];
+  let model = '';
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i].role === 'assistant' && msgs[i].model) {
+      model = msgs[i].model;
+      break;
+    }
+  }
+  return {
+    id: c.id,
+    title: c.title,
+    updatedAt: c.updatedAt,
+    createdAt: c.createdAt,
+    count: msgs.length,
+    configId: c.configId,
+    model,
+    pinned: !!c.pinned,
+    unread: !!c.unread && last?.role === 'assistant',
+  };
+}
+
 async function listChats() {
   await fsp.mkdir(CHAT_DIR, { recursive: true });
   const files = (await fsp.readdir(CHAT_DIR)).filter((f) => f.endsWith('.json'));
   const out = [];
-  for (const f of files) {
-    const c = await readJson(path.join(CHAT_DIR, f), null);
-    if (!c) continue;
-    // 未读标记：最后一条是助手消息且用户还没查看
-    const msgs = c.messages || [];
-    const last = msgs[msgs.length - 1];
-    out.push({
-      id: c.id,
-      title: c.title,
-      updatedAt: c.updatedAt,
-      createdAt: c.createdAt,
-      count: msgs.length,
-      configId: c.configId,
-      model: [...msgs].reverse().find((m) => m.role === 'assistant' && m.model)?.model || '',
-      pinned: !!c.pinned,
-      unread: !!c.unread && last?.role === 'assistant',
-    });
+  const alive = new Set();
+  // 分批并发 stat/读取：几百个会话时比串行快一个数量级
+  for (let i = 0; i < files.length; i += 32) {
+    const batch = files.slice(i, i + 32);
+    const metas = await Promise.all(
+      batch.map(async (f) => {
+        const file = path.join(CHAT_DIR, f);
+        const st = await fsp.stat(file).catch(() => null);
+        if (!st) return null;
+        alive.add(file);
+        const hit = chatMetaCache.get(file);
+        if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.meta;
+        const c = await readJson(file, null);
+        if (!c) return null;
+        const meta = chatMeta(c);
+        chatMetaCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, meta });
+        return meta;
+      })
+    );
+    for (const m of metas) if (m) out.push(m);
   }
+  // 已删除/移入回收站的文件不再占缓存
+  for (const key of chatMetaCache.keys()) if (!alive.has(key)) chatMetaCache.delete(key);
   out.sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     return String(b.updatedAt).localeCompare(String(a.updatedAt));
@@ -1272,7 +1436,7 @@ async function trashChat(id) {
   if (!c) return null;
   await fsp.mkdir(TRASH_DIR, { recursive: true });
   c.deletedAt = new Date().toISOString();
-  await writeJson(trashFile(id), c);
+  await writeJson(trashFile(id), c, { pretty: false });
   await fsp.rm(src, { force: true });
   return c;
 }
@@ -1300,7 +1464,7 @@ async function restoreChat(id) {
   const c = await readJson(trashFile(id), null);
   if (!c) return null;
   delete c.deletedAt;
-  await writeJson(chatFile(id), c);
+  await writeJson(chatFile(id), c, { pretty: false });
   await fsp.rm(trashFile(id), { force: true });
   return c;
 }
@@ -1352,54 +1516,107 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-async function serveStatic(req, res, pathname) {
-  let rel = pathname === '/' ? '/index.html' : pathname;
-  rel = decodeURIComponent(rel);
-  const clean = '/' + path.normalize(rel).replace(/^([/\\])+/, '').replace(/\\/g, '/');
-  const mime = MIME[path.extname(clean).toLowerCase()] || 'application/octet-stream';
+// 静态资源缓存：文件内容、ETag、gzip 结果都只算一次
+const staticCache = new Map();
+const COMPRESSIBLE_TYPE = /^(?:text\/|application\/(?:json|javascript)|image\/svg\+xml)/;
 
-  const send = (buf) => {
-    // 用内容哈希做 ETag，配合 no-cache 实现「每次校验、未变则 304」
-    const etag = '"' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16) + '"';
-    if (req.headers['if-none-match'] === etag) {
-      res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
-      return res.end();
-    }
-    res.writeHead(200, {
-      'Content-Type': mime,
-      'Content-Length': buf.length,
-      'Cache-Control': 'no-cache, must-revalidate',
-      ETag: etag,
-    });
-    res.end(buf);
-  };
+function etagOf(buf, suffix = '') {
+  return '"' + crypto.createHash('sha1').update(buf).digest('base64url').slice(0, 20) + suffix + '"';
+}
 
-  // 1) 打包模式：assets.js 的 import 已把文件嵌入 exe
+async function readStatic(clean) {
+  // 1) 打包模式：assets.js 已把文件嵌进 exe
   if (EMBEDDED_MODE) {
+    const key = 'e:' + clean;
+    const hit = staticCache.get(key);
+    if (hit) return hit;
     const asset = ASSET_GET(clean);
     if (asset) {
       try {
-        if (asset instanceof Blob) return send(Buffer.from(await asset.arrayBuffer()));
-        if (typeof asset === 'string') return send(await fsp.readFile(asset));
+        const buf = asset instanceof Blob ? Buffer.from(await asset.arrayBuffer()) : await fsp.readFile(asset);
+        const entry = { buf, etag: etagOf(buf) };
+        staticCache.set(key, entry);
+        return entry;
       } catch {
-        /* 落到下面的 fs 分支 */
+        /* 落到源码分支 */
       }
     }
   }
 
-  // 2) 源码模式：从 public/ 读取
+  // 2) 源码模式：从 public/ 读取，按 mtime + size 复用
   const file = path.join(PUBLIC_DIR, clean.replace(/^\/+/, ''));
-  if (!file.startsWith(PUBLIC_DIR)) {
-    res.writeHead(403).end('forbidden');
+  if (file !== PUBLIC_DIR && !file.startsWith(PUBLIC_DIR + path.sep)) {
+    const err = new Error('forbidden');
+    err.statusCode = 403;
+    throw err;
+  }
+  const st = await fsp.stat(file);
+  if (!st.isFile()) throw new Error('not file');
+  const key = 'f:' + clean;
+  const hit = staticCache.get(key);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit;
+  const buf = await fsp.readFile(file);
+  const entry = { mtimeMs: st.mtimeMs, size: st.size, buf, etag: etagOf(buf) };
+  staticCache.set(key, entry);
+  return entry;
+}
+
+async function serveStatic(req, res, pathname) {
+  let rel = pathname === '/' ? '/index.html' : pathname;
+  try {
+    rel = decodeURIComponent(rel);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }).end('400 Bad Request');
     return;
   }
+  const clean = '/' + path.normalize(rel).replace(/^([/\\])+/, '').replace(/\\/g, '/');
+  const mime = MIME[path.extname(clean).toLowerCase()] || 'application/octet-stream';
+
+  let entry;
   try {
-    const st = await fsp.stat(file);
-    if (!st.isFile()) throw new Error('not file');
-    send(await fsp.readFile(file));
-  } catch {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('404 Not Found');
+    entry = await readStatic(clean);
+  } catch (e) {
+    const code = e.statusCode || 404;
+    res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' }).end(code === 403 ? 'forbidden' : '404 Not Found');
+    return;
   }
+
+  // 文本资源走 gzip（结果缓存，不重复压缩）
+  let buf = entry.buf;
+  let etag = entry.etag;
+  let encoding = null;
+  const acceptsGzip = /\bgzip\b/i.test(req.headers['accept-encoding'] || '');
+  if (acceptsGzip && buf.length > 1024 && COMPRESSIBLE_TYPE.test(mime)) {
+    if (!entry.gz) {
+      entry.gz = zlib.gzipSync(entry.buf, { level: 6 });
+      entry.gzEtag = etagOf(entry.gz, '-gz');
+    }
+    buf = entry.gz;
+    etag = entry.gzEtag;
+    encoding = 'gzip';
+  }
+
+  const inm = req.headers['if-none-match'];
+  if (inm && inm.split(',').some((t) => t.trim() === etag)) {
+    const h304 = { ETag: etag, 'Cache-Control': 'no-cache, must-revalidate' };
+    if (encoding) h304.Vary = 'Accept-Encoding';
+    res.writeHead(304, h304);
+    return res.end();
+  }
+
+  const headers = {
+    'Content-Type': mime,
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-cache, must-revalidate',
+    ETag: etag,
+  };
+  if (encoding) {
+    headers['Content-Encoding'] = encoding;
+    headers.Vary = 'Accept-Encoding';
+  }
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') return res.end();
+  res.end(buf);
 }
 
 // ───────────────────────── 路由 ─────────────────────────
@@ -1407,9 +1624,159 @@ async function handleApi(req, res, url) {
   const p = url.pathname;
   const method = req.method;
 
+  // ── 账户中间件 ──
+  // 单机模式：直接放行，req.user = local owner
+  // 多用户模式：除白名单外全部需要 Bearer token
+  const FED_REMOTE = /^\/api\/fed\/(ping|ingest|kb\/(list|get|ingest))$/;
+  const AUTH_PUBLIC = (path) =>
+    path.startsWith('/api/auth/') ||
+    path.startsWith('/api/remote/') ||   // 远程 API 用自己的 x-remote-token 鉴权
+    FED_REMOTE.test(path) ||              // 联邦远端端点用自己的 X-Fed-Token 鉴权
+    path === '/api/release' ||
+    path === '/api/health' ||
+    (path === '/api/guard/policy' && method === 'GET');
+  try {
+    const a = await authlib.authenticate(req);
+    req.user = a.user;
+    req.authMode = a.mode;
+  } catch (e) {
+    if (AUTH_PUBLIC(p)) {
+      req.user = null;
+      req.authMode = 'multi';
+    } else {
+      return sendJson(res, e.status || 401, { ok: false, error: e.message, needLogin: true });
+    }
+  }
+  // admin-only 路由守卫：GET /api/configs 与 /api/settings 对登录用户开放（只读），写操作需 admin
+  const ADMIN_WRITE = /^\/api\/(configs|settings|permissions|users|admin|nodes|registration|guard\/policy|guard\/|embeddings|fed\/(config|nodes|push|publish|ping-all))/;
+  const ADMIN_READ = /^\/api\/(users|admin|nodes|registration)/;
+  if (req.authMode === 'multi' && req.user && !authlib.isAdmin(req.user)) {
+    if (method !== 'GET' && ADMIN_WRITE.test(p) && p !== '/api/guard/scan') {
+      return sendJson(res, 403, { ok: false, error: '需要管理员权限' });
+    }
+    if (method === 'GET' && ADMIN_READ.test(p)) {
+      return sendJson(res, 403, { ok: false, error: '需要管理员权限' });
+    }
+  }
+
+  // ── 账户路由 ──
+  if (p === '/api/auth/status' && method === 'GET') {
+    const st = await authlib.load();
+    return sendJson(res, 200, {
+      ok: true,
+      enabled: st.enabled,
+      registration: st.registration || 'invite',
+      user: req.user && req.authMode === 'multi' ? req.user : null,
+      mode: req.authMode,
+    });
+  }
+  if (p === '/api/auth/login' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const r = await authlib.login(body, { ua: req.headers['user-agent'], ip: req.socket.remoteAddress });
+      return sendJson(res, 200, { ok: true, ...r });
+    } catch (e) {
+      return sendJson(res, e.status || 401, { ok: false, error: e.message });
+    }
+  }
+  if (p === '/api/auth/logout' && method === 'POST') {
+    const h = req.headers.authorization || '';
+    await authlib.logout(h.startsWith('Bearer ') ? h.slice(7).trim() : '');
+    return sendJson(res, 200, { ok: true });
+  }
+  if (p === '/api/auth/register' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const user = await authlib.register(body);
+      if (body.invite) await authlib.useInvite(body.invite).catch(() => {});
+      const r = await authlib.login(body, { ua: req.headers['user-agent'], ip: req.socket.remoteAddress });
+      return sendJson(res, 200, { ok: true, user, token: r.token });
+    } catch (e) {
+      return sendJson(res, e.status || 400, { ok: false, error: e.message });
+    }
+  }
+  if (p === '/api/auth/me' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, user: req.user, mode: req.authMode });
+  }
+  if (p === '/api/auth/password' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      await authlib.changePassword(req.user.id, body.oldPassword, body.newPassword);
+      return sendJson(res, 200, { ok: true });
+    } catch (e) {
+      return sendJson(res, e.status || 400, { ok: false, error: e.message });
+    }
+  }
+  // ── 管理员：账户管理 ──
+  if (p === '/api/users' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, users: await authlib.listUsers(), roles: authlib.ROLES });
+  }
+  if (p === '/api/users' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const user = await authlib.register({ username: body.username, password: body.password });
+      if (body.role && body.role !== 'member') await authlib.updateUser(user.id, { role: body.role }, req.user);
+      return sendJson(res, 200, { ok: true, user: await authlib.getUser(user.id) });
+    } catch (e) {
+      return sendJson(res, e.status || 400, { ok: false, error: e.message });
+    }
+  }
+  const mUser = /^\/api\/users\/([A-Za-z0-9_]+)$/.exec(p);
+  if (mUser && method === 'PUT') {
+    const body = await readBody(req);
+    try {
+      return sendJson(res, 200, { ok: true, user: await authlib.updateUser(mUser[1], body, req.user) });
+    } catch (e) {
+      return sendJson(res, e.status || 400, { ok: false, error: e.message });
+    }
+  }
+  if (mUser && method === 'DELETE') {
+    try {
+      return sendJson(res, 200, { ok: await authlib.deleteUser(mUser[1], req.user) });
+    } catch (e) {
+      return sendJson(res, e.status || 400, { ok: false, error: e.message });
+    }
+  }
+  if (p === '/api/admin/enable-multi' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const user = await authlib.enable(body);
+      const r = await authlib.login(body, { ua: req.headers['user-agent'], ip: req.socket.remoteAddress });
+      return sendJson(res, 200, { ok: true, user, token: r.token });
+    } catch (e) {
+      return sendJson(res, e.status || 400, { ok: false, error: e.message });
+    }
+  }
+  if (p === '/api/admin/disable-multi' && method === 'POST') {
+    if (req.authMode === 'multi' && !authlib.isOwner(req.user)) {
+      return sendJson(res, 403, { ok: false, error: '只有 owner 可以关闭多用户' });
+    }
+    return sendJson(res, 200, { ok: true, ...(await authlib.disable()) });
+  }
+  if (p === '/api/registration' && method === 'PUT') {
+    const body = await readBody(req);
+    try {
+      return sendJson(res, 200, { ok: true, ...(await authlib.setRegistration(body.mode, body.invites)) });
+    } catch (e) {
+      return sendJson(res, e.status || 400, { ok: false, error: e.message });
+    }
+  }
+  if (p === '/api/registration/invite' && method === 'POST') {
+    return sendJson(res, 200, { ok: true, code: await authlib.createInvite() });
+  }
+  if (p === '/api/registration' && method === 'GET') {
+    const st = await authlib.load();
+    return sendJson(res, 200, { ok: true, mode: st.registration || 'invite', invites: st.invites || [] });
+  }
+
   // 配置列表
   if (p === '/api/configs' && method === 'GET') {
     const st = await loadConfigs();
+    // 多用户模式下非管理员：脱敏 apiKey（前端只需知道"有没有 key"）
+    if (req.authMode === 'multi' && !authlib.isAdmin(req.user)) {
+      const masked = st.configs.map((c) => ({ ...c, apiKey: c.apiKey ? '__SET__' : '' }));
+      return sendJson(res, 200, { ...st, configs: masked });
+    }
     return sendJson(res, 200, st);
   }
 
@@ -1445,8 +1812,12 @@ async function handleApi(req, res, url) {
   // 更新 / 删除 / 激活
   // ───────── 配置导入 / 导出（必须放在 /api/configs/:id 正则之前）─────────
   if (p === '/api/configs/export' && method === 'GET') {
-    const st = await loadConfigs();
     const includeKeys = url.searchParams.get('keys') === '1';
+    // 导出明文 key 只允许管理员
+    if (includeKeys && req.authMode === 'multi' && !authlib.isAdmin(req.user)) {
+      return sendJson(res, 403, { ok: false, error: '导出含密钥的配置需要管理员权限' });
+    }
+    const st = await loadConfigs();
     const out = {
       version: 1,
       exportedAt: new Date().toISOString(),
@@ -1462,7 +1833,7 @@ async function handleApi(req, res, url) {
     };
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
-      'Content-Disposition': `attachment; filename="moss-chat-configs-${Date.now()}.json"`,
+      'Content-Disposition': `attachment; filename="mos-harness-configs-${Date.now()}.json"`,
     });
     return res.end(JSON.stringify(out, null, 2));
   }
@@ -1612,7 +1983,7 @@ async function handleApi(req, res, url) {
       createdAt: now,
       updatedAt: now,
     };
-    await writeJson(chatFile(chat.id), chat);
+    await writeJson(chatFile(chat.id), chat, { pretty: false });
     return sendJson(res, 200, { ok: true, chat });
   }
 
@@ -1633,7 +2004,7 @@ async function handleApi(req, res, url) {
       if (typeof body.pinned === 'boolean') c.pinned = body.pinned;
       if (body.markRead === true) c.unread = false;
       c.updatedAt = new Date().toISOString();
-      await writeJson(chatFile(id), c);
+      await writeJson(chatFile(id), c, { pretty: false });
       return sendJson(res, 200, { ok: true, chat: c });
     }
     if (method === 'DELETE') {
@@ -1719,6 +2090,36 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true, path: abs, mode });
   }
 
+  // 扩展名 → MIME / 渲染类型（供右侧预览器按类型处理）
+  const FILE_KINDS = {
+    md: 'markdown', markdown: 'markdown',
+    png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', bmp: 'image', svg: 'image', ico: 'image',
+    pdf: 'pdf',
+    mp4: 'video', webm: 'video', mov: 'video', mkv: 'video',
+    mp3: 'audio', wav: 'audio', ogg: 'audio', m4a: 'audio', flac: 'audio',
+    json: 'json', jsonl: 'json',
+    csv: 'table', tsv: 'table',
+    html: 'html', htm: 'html',
+    js: 'code', jsx: 'code', ts: 'code', tsx: 'code', py: 'code', java: 'code', c: 'code', cpp: 'code',
+    cs: 'code', go: 'code', rs: 'code', rb: 'code', php: 'code', sh: 'code', bat: 'code', ps1: 'code',
+    sql: 'code', yaml: 'code', yml: 'code', toml: 'code', xml: 'code', css: 'code', scss: 'code', ini: 'code',
+    txt: 'text', log: 'text',
+  };
+  const MIME_MAP = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+    bmp: 'image/bmp', svg: 'image/svg+xml', ico: 'image/x-icon', pdf: 'application/pdf',
+    mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska',
+    mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac',
+    html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8',
+    json: 'application/json; charset=utf-8', jsonl: 'application/json; charset=utf-8',
+    csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8',
+    txt: 'text/plain; charset=utf-8', log: 'text/plain; charset=utf-8',
+  };
+  const fileMeta = (name) => {
+    const ext = (String(name || '').split('.').pop() || '').toLowerCase();
+    return { ext, kind: FILE_KINDS[ext] || 'text', mime: MIME_MAP[ext] || 'application/octet-stream' };
+  };
+
   if (p === '/api/file/read' && method === 'POST') {
     const body = await readBody(req);
     const { resolveSafe } = require('./lib/tools');
@@ -1726,20 +2127,74 @@ async function handleApi(req, res, url) {
       const abs = resolveSafe(body.path);
       const st = await fsp.stat(abs);
       const max = Math.min(Number(body.maxBytes) || 200000, 2 * 1024 * 1024);
-      const buf = await fsp.readFile(abs);
+      // 只读需要的字节数（多读 4KB 用来判断是不是文本），大文件不再整份读进内存
+      const want = Math.min(st.size, Math.max(max, 4096));
+      const fh = await fsp.open(abs, 'r');
+      let buf;
+      try {
+        buf = Buffer.alloc(want);
+        await fh.read(buf, 0, want, 0);
+      } finally {
+        await fh.close();
+      }
       const isText = !/[\u0000-\u0008\u000e-\u001f]/.test(buf.slice(0, 4000).toString('utf8'));
+      const meta = fileMeta(body.path);
       return sendJson(res, 200, {
         ok: true,
         path: body.path,
+        name: path.basename(abs),
         size: st.size,
-        truncated: buf.length > max,
+        truncated: st.size > max,
         isText,
+        ...meta,
         content: buf.slice(0, max).toString('utf8'),
         base64: isText ? undefined : buf.slice(0, max).toString('base64'),
       });
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: e.message });
     }
+  }
+
+  // 原始字节流（供 <img>/<iframe>/<video>/<audio> 直接渲染，支持 Range）
+  if (p === '/api/file/raw' && method === 'GET') {
+    const { resolveSafe } = require('./lib/tools');
+    let abs;
+    try {
+      abs = resolveSafe(url.searchParams.get('path') || '');
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: e.message });
+    }
+    const st = await fsp.stat(abs).catch(() => null);
+    if (!st || !st.isFile()) return sendJson(res, 404, { ok: false, error: '文件不存在' });
+    const meta = fileMeta(abs);
+    const range = req.headers.range;
+    res.setHeader('Content-Type', meta.mime);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    // HTML / SVG 预览放进不透明源沙箱：页面能正常渲染，但读不到本机 API、拿不到同源数据
+    if (meta.ext === 'html' || meta.ext === 'htm' || meta.ext === 'svg') {
+      res.setHeader(
+        'Content-Security-Policy',
+        "sandbox allow-scripts allow-forms allow-popups allow-modals; default-src 'none'; " +
+          "img-src data: blob: https: http:; media-src data: blob:; style-src 'unsafe-inline'; font-src data:"
+      );
+    }
+    if (range) {
+      const m = /bytes=(\d*)-(\d*)/.exec(range);
+      if (m) {
+        const start = m[1] ? parseInt(m[1], 10) : 0;
+        const end = m[2] ? Math.min(parseInt(m[2], 10), st.size - 1) : st.size - 1;
+        if (start >= 0 && end >= start && start < st.size) {
+          res.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+          return fs.createReadStream(abs, { start, end }).pipe(res);
+        }
+        res.writeHead(416, { 'Content-Range': `bytes */${st.size}` });
+        return res.end();
+      }
+    }
+    res.writeHead(200, { 'Content-Length': st.size });
+    return fs.createReadStream(abs).pipe(res);
   }
 
   // 删除最后一条助手消息（重试用）
@@ -1749,7 +2204,7 @@ async function handleApi(req, res, url) {
     if (!c) return sendJson(res, 404, { ok: false, error: '会话不存在' });
     while (c.messages.length && c.messages[c.messages.length - 1].role === 'assistant') c.messages.pop();
     c.updatedAt = new Date().toISOString();
-    await writeJson(chatFile(body.chatId), c);
+    await writeJson(chatFile(body.chatId), c, { pretty: false });
     return sendJson(res, 200, { ok: true, chat: c });
   }
 
@@ -1785,6 +2240,7 @@ async function handleHarnessRun(req, res) {
   } catch (e) {
     return sendJson(res, 400, { ok: false, error: e.message });
   }
+  if (body.engine === 'executor') return handleAgentRun(req, res, body);
 
   const st = await loadConfigs();
   const cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
@@ -1819,6 +2275,145 @@ async function handleHarnessRun(req, res) {
     });
 
     emit({ type: 'result', ok: state.status === 'done', status: state.status, finalText: state.finalText, steps: state.steps, durationMs: state.durationMs });
+  } catch (e) {
+    emit({ type: 'error', error: e.message });
+  }
+  if (!res.writableEnded) res.end();
+}
+
+/** 新执行器：目标 → DAG → 并行节点 → 校验 → 汇总，SSE 输出 */
+async function handleAgentRun(req, res, presetBody) {
+  let body = presetBody;
+  if (!body) {
+    try {
+      body = await readBody(req);
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: e.message });
+    }
+  }
+
+  const prompt = String(body.prompt || '').trim();
+  if (!prompt) return sendJson(res, 400, { ok: false, error: '任务目标不能为空' });
+
+  const st = await loadConfigs();
+  const cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
+  if (!cfg) return sendJson(res, 400, { ok: false, error: '没有可用配置' });
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+
+  let closed = false;
+  const emit = (o) => {
+    if (closed || res.writableEnded || res.destroyed) return;
+    try {
+      res.write(`data: ${JSON.stringify(o)}\n\n`);
+    } catch {
+      closed = true;
+    }
+  };
+
+  const perms = await toolslib.loadPerms();
+  const tools = body.tools === false ? [] : TOOL_REG.schemas(perms);
+  const controller = new AbortController();
+  req.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  try {
+    const state = await EXECUTOR.run({
+      prompt,
+      tools,
+      model: cfg.model,
+      modelCfg: cfg,
+      configId: cfg.id,
+      systemPrompt: body.systemPrompt || cfg.systemPrompt || '',
+      maxNodes: Number(body.maxNodes) || undefined,
+      concurrency: Number(body.concurrency) || undefined,
+      verify: body.verify !== false,
+      useMemory: body.useMemory !== false,
+      autoApprove: body.autoApprove !== false,
+      signal: controller.signal,
+      onEvent: emit,
+    });
+
+    emit({
+      type: 'result',
+      ok: state.status === 'done',
+      status: state.status,
+      finalText: state.finalText,
+      nodes: state.nodes.length,
+      durationMs: state.durationMs,
+      error: state.error || undefined,
+    });
+  } catch (e) {
+    emit({ type: 'error', error: e.message });
+  }
+  if (!res.writableEnded) res.end();
+}
+
+/** 从落盘的运行状态继续执行 */
+async function handleAgentResume(req, res) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch (e) {
+    return sendJson(res, 400, { ok: false, error: e.message });
+  }
+  if (!body.runId) return sendJson(res, 400, { ok: false, error: '缺少 runId' });
+
+  const st = await loadConfigs();
+  const cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
+  if (!cfg) return sendJson(res, 400, { ok: false, error: '没有可用配置' });
+
+  const saved = await EXECUTOR.getRun(body.runId);
+  if (!saved) return sendJson(res, 404, { ok: false, error: '找不到这次运行' });
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  let closed = false;
+  const emit = (o) => {
+    if (closed || res.writableEnded || res.destroyed) return;
+    try {
+      res.write(`data: ${JSON.stringify(o)}\n\n`);
+    } catch {
+      closed = true;
+    }
+  };
+  const perms = await toolslib.loadPerms();
+  const tools = body.tools === false ? [] : TOOL_REG.schemas(perms);
+  const controller = new AbortController();
+  req.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  try {
+    const state = await EXECUTOR.resume(body.runId, {
+      tools,
+      model: cfg.model,
+      modelCfg: cfg,
+      configId: cfg.id,
+      verify: body.verify !== false,
+      autoApprove: body.autoApprove !== false,
+      signal: controller.signal,
+      onEvent: emit,
+    });
+    emit({
+      type: 'result',
+      ok: state.status === 'done',
+      status: state.status,
+      finalText: state.finalText,
+      nodes: state.nodes.length,
+      durationMs: state.durationMs,
+      error: state.error || undefined,
+    });
   } catch (e) {
     emit({ type: 'error', error: e.message });
   }
@@ -1986,6 +2581,64 @@ async function handleHarnessRun(req, res) {
     return handleHarnessRun(req, res);
   }
 
+  // ═════════ MOS 魔思 · Harness 执行器 API ═════════
+  if (p === '/api/agent/info' && method === 'GET') {
+    return sendJson(res, 200, {
+      ok: true,
+      name: 'MOS 魔思',
+      tagline: '本地任务图智能体',
+      engine: 'dag-react',
+      version: require('./package.json').version,
+      capabilities: ['plan', 'parallel', 'react', 'verify', 'memory', 'context', 'resume', 'budget', 'hooks', 'approval'],
+      concurrency: Number(process.env.MOS_AGENT_CONCURRENCY || process.env.MOSS_AGENT_CONCURRENCY) || 3,
+      maxNodes: Number(process.env.MOS_AGENT_MAX_NODES || process.env.MOSS_AGENT_MAX_NODES) || 8,
+      maxModelCalls: Number(process.env.MOS_AGENT_MAX_CALLS || process.env.MOSS_AGENT_MAX_CALLS) || 40,
+    });
+  }
+
+  if (p === '/api/agent/run' && method === 'POST') {
+    return handleAgentRun(req, res);
+  }
+
+  if (p === '/api/agent/resume' && method === 'POST') {
+    return handleAgentResume(req, res);
+  }
+
+  if (p === '/api/agent/runs' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, runs: await EXECUTOR.listRuns(30) });
+  }
+
+  const mAgentRun = /^\/api\/agent\/run\/([A-Za-z0-9_-]+)$/.exec(p);
+  if (mAgentRun && method === 'GET') {
+    const run = await EXECUTOR.getRun(mAgentRun[1]);
+    return sendJson(res, run ? 200 : 404, run ? { ok: true, run } : { ok: false, error: '找不到这次运行' });
+  }
+
+  if (p === '/api/agent/plan' && method === 'POST') {
+    const body = await readBody(req);
+    const st = await loadConfigs();
+    const cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
+    if (!cfg) return sendJson(res, 400, { ok: false, error: '没有可用配置' });
+    try {
+      const plan = await EXECUTOR.plan({
+        prompt: body.prompt || '',
+        modelCfg: cfg,
+        model: cfg.model,
+        signal: null,
+        maxNodes: Number(body.maxNodes) || undefined,
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        nodes: plan.nodes,
+        steps: plan.nodes.map((n) => n.goal),
+        final: plan.final,
+        source: plan.source,
+      });
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: e.message });
+    }
+  }
+
   // ── 规划器 ──
   if (p === '/api/harness/plan' && method === 'POST') {
     const body = await readBody(req);
@@ -2097,8 +2750,15 @@ async function handleHarnessRun(req, res) {
     return sendJson(res, 200, { ok: true, tools: schemas });
   }
   if (p === '/api/tools/call' && method === 'POST') {
+    // 多用户模式下直接调工具是高危接口，仅管理员
+    if (req.authMode === 'multi' && !authlib.isAdmin(req.user)) {
+      return sendJson(res, 403, { ok: false, error: '需要管理员权限' });
+    }
     const body = await readBody(req);
     try {
+      // Guard：与模型调用工具同等的门禁
+      const g = await guardGate(body.name, body.args || {}, { sessionId: 'manual:' + (req.user?.id || 'local'), phase: 'manual' });
+      if (!g.ok) return sendJson(res, 200, { ok: false, error: `安全护栏：${g.reason}`, by: 'guard' });
       const r = await toolslib.callTool(body.name, body.args || {});
       return sendJson(res, 200, r);
     } catch (e) {
@@ -2156,8 +2816,178 @@ async function handleHarnessRun(req, res) {
   }
   if (p === '/api/kb/search' && method === 'POST') {
     const body = await readBody(req);
-    const hits = await memlib.searchKB(body.query || '', Number(body.limit) || 5);
+    const hits = await memlib.searchKB(body.query || '', Number(body.limit) || 5, { embedFn: await emblib.activeEmbedFn() });
     return sendJson(res, 200, { ok: true, hits });
+  }
+
+  // ───────── 向量模型（外挂 embedding）─────────
+  if (p === '/api/embeddings' && method === 'GET') {
+    const c = await emblib.load();
+    const kb = await memlib.loadKB();
+    return sendJson(res, 200, {
+      ok: true,
+      active: c.active,
+      profiles: c.profiles.map((p) => (authlib.isAdmin(req.user) ? p : emblib.mask(p))),
+      presets: c.presets,
+      status: await emblib.status(kb),
+    });
+  }
+  if (p === '/api/embeddings' && method === 'PUT') {
+    const body = await readBody(req);
+    const c = await emblib.save({ active: body.active, profiles: body.profiles });
+    return sendJson(res, 200, { ok: true, active: c.active, profiles: c.profiles });
+  }
+  if (p === '/api/embeddings/activate' && method === 'POST') {
+    const body = await readBody(req);
+    await emblib.save({ active: body.id || '' });
+    return sendJson(res, 200, { ok: true, active: body.id || '' });
+  }
+  if (p === '/api/embeddings/test' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      return sendJson(res, 200, { ok: true, ...(await emblib.test(body.profile || body)) });
+    } catch (e) {
+      return sendJson(res, 200, { ok: false, error: e.message });
+    }
+  }
+  if (p === '/api/embeddings/models' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      return sendJson(res, 200, { ok: true, models: await emblib.listModels(body) });
+    } catch (e) {
+      return sendJson(res, 200, { ok: false, error: e.message });
+    }
+  }
+  if (p === '/api/embeddings/reindex' && method === 'POST') {
+    const p2 = await emblib.activeProfile();
+    if (!p2) return sendJson(res, 400, { ok: false, error: '未启用嵌入源' });
+    const kb = await memlib.loadKB();
+    let last = { done: 0, total: 0 };
+    const job = emblib.indexKB(kb, p2, (done, total) => { last = { done, total }; }).then(async (r) => {
+      await memlib.saveKB(kb);
+      reindexJob = null;
+      return { ok: true, ...r };
+    }).catch((e) => ({ ok: false, error: e.message }));
+    reindexJob = { startedAt: Date.now(), progress: () => last, done: job };
+    return sendJson(res, 200, { ok: true, started: true, total: emblib.countChunks(kb) });
+  }
+  if (p === '/api/embeddings/reindex/status' && method === 'GET') {
+    if (!reindexJob) return sendJson(res, 200, { ok: true, running: false });
+    const prog = reindexJob.progress();
+    let result = null;
+    const settled = await Promise.race([reindexJob.done.then((r) => r), new Promise((r) => setTimeout(() => r(null), 30))]);
+    return sendJson(res, 200, { ok: true, running: settled === null, done: prog.done, total: prog.total, result: settled });
+  }
+
+  // ───────── Agent 预设 ─────────
+  if (p === '/api/agents' && method === 'GET') {
+    await agentslib.load();
+    const st = await loadConfigs();
+    return sendJson(res, 200, { ok: true, agents: agentslib.list(), active: agentslib.active().id, models: st.configs.map((c) => ({ id: c.id, name: c.name, model: c.model, usable: c.usable })) });
+  }
+  if (p === '/api/agents/active' && method === 'POST') {
+    const body = await readBody(req);
+    const a = await agentslib.setActive(body.id);
+    return sendJson(res, 200, { ok: true, active: a.id, agent: a });
+  }
+  if (p === '/api/agents' && method === 'POST') {
+    const body = await readBody(req);
+    try { return sendJson(res, 200, { ok: true, agent: await agentslib.create(body) }); }
+    catch (e) { return sendJson(res, e.status || 400, { ok: false, error: e.message }); }
+  }
+  const mAgent = /^\/api\/agents\/([A-Za-z0-9_]+)(\/export|\/reset)?$/.exec(p);
+  if (mAgent && !mAgent[2] && method === 'PUT') {
+    const body = await readBody(req);
+    try { return sendJson(res, 200, { ok: true, agent: await agentslib.update(mAgent[1], body) }); }
+    catch (e) { return sendJson(res, e.status || 400, { ok: false, error: e.message }); }
+  }
+  if (mAgent && !mAgent[2] && method === 'DELETE') {
+    return sendJson(res, 200, { ok: await agentslib.remove(mAgent[1]) });
+  }
+  if (mAgent && mAgent[2] === '/reset' && method === 'POST') {
+    await agentslib.resetBuiltin(mAgent[1]);
+    return sendJson(res, 200, { ok: true, agent: agentslib.get(mAgent[1]) });
+  }
+  // FDE 解决方案包：导出
+  if (mAgent && mAgent[2] === '/export' && method === 'GET') {
+    const includeKB = url.searchParams.get('kb') === '1';
+    const sign = url.searchParams.get('sign') === '1';
+    const pack = await agentslib.exportPack(mAgent[1], { includeKB, includeTools: true, tools: null, secret: sign ? process.env.MOSS_PACK_SECRET || 'moss' : null }, { loadKB: memlib.loadKB });
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="moss-agent-${Date.now()}.moss"`,
+    });
+    return res.end(JSON.stringify(pack, null, 2));
+  }
+  // FDE：导入
+  if (p === '/api/agents/import' && method === 'POST') {
+    const body = await readBody(req, 64 * 1024 * 1024);
+    try {
+      const r = await agentslib.importPack(body.pack || body, { addDocument: memlib.addDocument, listDocuments: memlib.listDocuments }, { secret: process.env.MOSS_PACK_SECRET || null });
+      return sendJson(res, 200, { ok: true, ...r });
+    } catch (e) {
+      return sendJson(res, e.status || 400, { ok: false, error: e.message });
+    }
+  }
+
+  // ───────── 节点联邦（本机管理端）─────────
+  if (p === '/api/fed/status' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, ...(await fedlib.status()) });
+  }
+  if (p === '/api/fed/config' && method === 'PUT') {
+    const body = await readBody(req);
+    return sendJson(res, 200, { ok: true, ...(await fedlib.configure(body)) });
+  }
+  if (p === '/api/fed/nodes' && method === 'POST') {
+    const body = await readBody(req);
+    try { return sendJson(res, 200, { ok: true, node: await fedlib.addNode(body) }); }
+    catch (e) { return sendJson(res, e.status || 400, { ok: false, error: e.message }); }
+  }
+  const mFedNode = /^\/api\/fed\/nodes\/([A-Za-z0-9_]+)(\/ping|\/kb)?$/.exec(p);
+  if (mFedNode && !mFedNode[2] && method === 'DELETE') {
+    return sendJson(res, 200, { ok: await fedlib.removeNode(mFedNode[1]) });
+  }
+  if (mFedNode && mFedNode[2] === '/ping' && method === 'POST') {
+    const n = (await fedlib.load()).nodes.find((x) => x.id === mFedNode[1]);
+    if (!n) return sendJson(res, 404, { ok: false, error: '节点不存在' });
+    return sendJson(res, 200, { ok: true, ...(await fedlib.ping(n)) });
+  }
+  if (p === '/api/fed/ping-all' && method === 'POST') {
+    return sendJson(res, 200, { ok: true, results: await fedlib.pingAll() });
+  }
+  if (mFedNode && mFedNode[2] === '/kb' && method === 'GET') {
+    try { return sendJson(res, 200, { ok: true, docs: await fedlib.listRemoteKb(mFedNode[1]) }); }
+    catch (e) { return sendJson(res, 200, { ok: false, error: e.message }); }
+  }
+  if (mFedNode && mFedNode[2] === '/kb' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const r = await fedlib.pullDocs(mFedNode[1], body.ids || [], { addDocument: memlib.addDocument });
+      return sendJson(res, 200, { ok: true, ...r });
+    } catch (e) { return sendJson(res, e.status || 400, { ok: false, error: e.message }); }
+  }
+  if (p === '/api/fed/push' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const r = await fedlib.pushDocs(body.nodeId, body.docIds || [], {
+        getDocument: async (id) => { const kb = await memlib.loadKB(); const d = kb.docs.find((x) => x.id === id); return d ? { id: d.id, name: d.name, type: d.type, text: d.chunks.map((c) => c.text).join('\n'), meta: d.meta } : null; },
+      });
+      return sendJson(res, 200, { ok: true, ...r });
+    } catch (e) { return sendJson(res, e.status || 400, { ok: false, error: e.message }); }
+  }
+  if (p === '/api/fed/publish' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const r = body.broadcast !== false
+        ? await fedlib.broadcast(body.channel || 'default', { kind: body.kind || 'note', text: body.text, meta: body.meta }, guard)
+        : { entry: await fedlib.publish(body.channel || 'default', { kind: body.kind, text: body.text, meta: body.meta }), results: [] };
+      return sendJson(res, 200, { ok: true, ...r });
+    } catch (e) { return sendJson(res, e.status || 400, { ok: false, error: e.message }); }
+  }
+  if (p === '/api/fed/read' && method === 'GET') {
+    const ch = url.searchParams.get('channel') || 'default';
+    const since = url.searchParams.get('since') || undefined;
+    return sendJson(res, 200, { ok: true, messages: await fedlib.read(ch, { since, limit: Number(url.searchParams.get('limit')) || 50 }), channels: Object.keys((await fedlib.load()).channels) });
   }
 
   // ───────── 文件上传（图片 / 文档）─────────
@@ -2219,7 +3049,15 @@ async function handleHarnessRun(req, res) {
   const settingslib = require('./lib/settings');
 
   if (p === '/api/settings' && method === 'GET') {
-    return sendJson(res, 200, { ok: true, settings: await settingslib.load() });
+    const s = await settingslib.load();
+    // 多用户模式下非管理员：脱敏敏感字段
+    if (req.authMode === 'multi' && !authlib.isAdmin(req.user)) {
+      const copy = structuredClone(s);
+      if (copy.remote) copy.remote.token = copy.remote.token ? '__SET__' : '';
+      if (copy.retrieval?.embedding) copy.retrieval.embedding.apiKey = copy.retrieval.embedding.apiKey ? '__SET__' : '';
+      return sendJson(res, 200, { ok: true, settings: copy });
+    }
+    return sendJson(res, 200, { ok: true, settings: s });
   }
   if (p === '/api/settings' && method === 'PUT') {
     const body = await readBody(req);
@@ -2227,6 +3065,99 @@ async function handleHarnessRun(req, res) {
   }
   if (p === '/api/settings/reset' && method === 'POST') {
     return sendJson(res, 200, { ok: true, settings: await settingslib.reset() });
+  }
+  // 发布信息：是否为无内置模型的发布版 + 变现配置（给前端渲染引导/赞助/广告位）
+  if (p === '/api/release' && method === 'GET') {
+    const s = await settingslib.load();
+    return sendJson(res, 200, {
+      ok: true,
+      releaseMode: RELEASE_MODE,
+      monetize: s.monetize || {},
+      version: s.about?.version || '',
+    });
+  }
+
+  // ───────── 安全护栏 ─────────
+  if (p === '/api/guard/policy' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, policy: await guard.loadPolicy() });
+  }
+  if (p === '/api/guard/policy' && method === 'PUT') {
+    const body = await readBody(req);
+    return sendJson(res, 200, { ok: true, policy: await guard.savePolicy(body) });
+  }
+  if (p === '/api/guard/policy/reset' && method === 'POST') {
+    return sendJson(res, 200, { ok: true, policy: await guard.resetPolicy() });
+  }
+  if (p === '/api/guard/audit' && method === 'GET') {
+    const n = Math.min(Number(url.searchParams.get('n')) || 100, 500);
+    const filter = {
+      level: url.searchParams.get('level') || undefined,
+      action: url.searchParams.get('action') || undefined,
+      kind: url.searchParams.get('kind') || undefined,
+    };
+    return sendJson(res, 200, { ok: true, entries: await guard.auditTail(n, filter) });
+  }
+  if (p === '/api/guard/scan' && method === 'POST') {
+    const body = await readBody(req);
+    const r = guard.scan(body.text || '', { source: body.source || 'manual' });
+    return sendJson(res, 200, { ok: true, result: r });
+  }
+
+  // ───────── 后台管理：聚合数据 ─────────
+  if (p === '/api/admin/overview' && method === 'GET') {
+    const [st, s, guardAudit, runs] = await Promise.all([
+      loadConfigs().catch(() => ({ configs: [] })),
+      statslib.summary().catch(() => null),
+      guard.auditTail(500).catch(() => []),
+      fsp.readdir(path.join(DATA_DIR, 'runs')).catch(() => []),
+    ]);
+    const users = await authlib.load().catch(() => ({ users: [] }));
+    const kb = await memlib.listDocuments().catch(() => []);
+    const mem = await memlib.loadMemories().catch(() => ({ items: [] }));
+    const chats = await listChats().catch(() => []);
+    let diskBytes = 0;
+    try { diskBytes = await dirSize(DATA_DIR); } catch {}
+    const byLevel = {};
+    for (const e of guardAudit) byLevel[e.level || 'n/a'] = (byLevel[e.level || 'n/a'] || 0) + 1;
+    return sendJson(res, 200, {
+      ok: true,
+      counts: {
+        users: users.users.filter((u) => !u.builtin || users.enabled).length,
+        chats: chats.length, kbDocs: kb.length, kbChunks: kb.reduce((a, d) => a + (d.chunks || 0), 0),
+        memories: mem.items.length, runs: runs.length, configs: st.configs.length,
+      },
+      multiUser: users.enabled,
+      stats: s ? { total: s.total, tokens: s.tokens, cache: s.cache, speed: s.speed } : null,
+      guard: { total: guardAudit.length, byLevel, recent: guardAudit.slice(0, 10) },
+      disk: { bytes: diskBytes },
+    });
+  }
+  if (p === '/api/admin/chats' && method === 'GET') {
+    const chats = await listChats();
+    return sendJson(res, 200, { ok: true, chats });
+  }
+  if (p === '/api/admin/runs' && method === 'GET') {
+    const dir = path.join(DATA_DIR, 'runs');
+    const files = (await fsp.readdir(dir).catch(() => [])).filter((f) => f.endsWith('.json'));
+    const runs = [];
+    for (const f of files.slice(0, 200)) {
+      const r = await readJson(path.join(dir, f), null);
+      if (r) runs.push({ id: r.id, goal: String(r.goal || '').slice(0, 120), status: r.status, model: r.model, startedAt: r.startedAt, finishedAt: r.finishedAt, nodes: (r.nodes || []).length, durationMs: r.durationMs });
+    }
+    runs.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+    return sendJson(res, 200, { ok: true, runs });
+  }
+  if (p === '/api/admin/data/clear' && method === 'POST') {
+    const body = await readBody(req);
+    const what = String(body.what || '');
+    const allowed = ['stats', 'guardAudit', 'runs', 'trash'];
+    if (!allowed.includes(what)) return sendJson(res, 400, { ok: false, error: '不支持清理：' + what });
+    let n = 0;
+    if (what === 'stats') { await statslib.reset(); n = 1; }
+    if (what === 'guardAudit') { await fsp.rm(guard.auditFile(), { force: true }).catch(() => {}); n = 1; }
+    if (what === 'runs') { const dir = path.join(DATA_DIR, 'runs'); for (const f of await fsp.readdir(dir).catch(() => [])) { await fsp.rm(path.join(dir, f), { force: true }); n++; } }
+    if (what === 'trash') { const dir = TRASH_DIR; for (const f of await fsp.readdir(dir).catch(() => [])) { await fsp.rm(path.join(dir, f), { force: true }); n++; } }
+    return sendJson(res, 200, { ok: true, cleared: n });
   }
 
   // ───────── 常用词 ─────────
@@ -2286,6 +3217,40 @@ async function handleHarnessRun(req, res) {
     return sendJson(res, 200, { ok: true, remote: { enabled: !!s.remote.enabled, hasToken: !!s.remote.token } });
   }
 
+  // ───────── 节点联邦（远端访问端点：其他节点调用本机）─────────
+  if (p.startsWith('/api/fed/') && !p.startsWith('/api/fed/status') && !p.startsWith('/api/fed/config') && !p.startsWith('/api/fed/nodes') && !p.startsWith('/api/fed/ping-all') && !p.startsWith('/api/fed/push') && !p.startsWith('/api/fed/publish') && !p.startsWith('/api/fed/read')) {
+    await fedlib.load();
+    if (!fedlib.authed(req.headers['x-fed-token'])) return sendJson(res, 401, { ok: false, error: 'token 无效' });
+    const st = await fedlib.status();
+    if (p === '/api/fed/ping') {
+      return sendJson(res, 200, { ok: true, nodeId: st.nodeId, nodeName: st.nodeName, version: settingslib.DEFAULTS.about.version, mode: req.authMode });
+    }
+    if (p === '/api/fed/ingest' && method === 'POST') {
+      const body = await readBody(req);
+      try { return sendJson(res, 200, await fedlib.ingest(body.channel, body.entry, body.from)); }
+      catch (e) { return sendJson(res, e.status || 400, { ok: false, error: e.message }); }
+    }
+    if (p === '/api/fed/kb/list') {
+      const docs = await memlib.listDocuments();
+      return sendJson(res, 200, { ok: true, docs: docs.map((d) => ({ id: d.id, name: d.name, chars: d.chars, type: d.type })), from: { id: st.nodeId, name: st.nodeName } });
+    }
+    if (p === '/api/fed/kb/get' && method === 'POST') {
+      const body = await readBody(req);
+      const kb = await memlib.loadKB();
+      const docs = kb.docs.filter((d) => (body.ids || []).includes(d.id)).map((d) => ({ id: d.id, name: d.name, type: d.type, text: d.chunks.map((c) => c.text).join('\n'), meta: d.meta }));
+      return sendJson(res, 200, { ok: true, docs, from: { id: st.nodeId, name: st.nodeName } });
+    }
+    if (p === '/api/fed/kb/ingest' && method === 'POST') {
+      const body = await readBody(req);
+      let added = 0;
+      for (const d of body.docs || []) {
+        try { await memlib.addDocument({ name: d.name, text: d.text, type: 'fed', meta: { ...d.meta, from: 'fed', sourceNode: body.from?.name } }); added++; } catch {}
+      }
+      return sendJson(res, 200, { ok: true, added });
+    }
+    return sendJson(res, 404, { ok: false, error: 'unknown fed endpoint' });
+  }
+
   // 远程调用端点（带 token 校验）
   if (p.startsWith('/api/remote/')) {
     const s = await settingslib.load();
@@ -2303,6 +3268,8 @@ async function handleHarnessRun(req, res) {
     if (p === '/api/remote/tool' && method === 'POST') {
       const body = await readBody(req);
       try {
+        const g = await guardGate(body.name, body.args || {}, { sessionId: 'remote', phase: 'remote' });
+        if (!g.ok) return sendJson(res, 200, { ok: false, error: `安全护栏：${g.reason}`, by: 'guard' });
         const r = await toolslib.callTool(body.name, body.args || {});
         return sendJson(res, 200, r);
       } catch (e) {
@@ -2319,7 +3286,7 @@ async function handleHarnessRun(req, res) {
       if (!chatId) {
         const now = new Date().toISOString();
         const c = { id: uid('chat_'), title: String(body.text || '远程对话').slice(0, 40), configId: cfg.id, messages: [], createdAt: now, updatedAt: now };
-        await writeJson(chatFile(c.id), c);
+        await writeJson(chatFile(c.id), c, { pretty: false });
         chatId = c.id;
       }
       return sendJson(res, 200, {
@@ -2412,14 +3379,53 @@ async function handleChatStream(req, res) {
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no',
   });
-  const emit = (obj) => {
-    if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  let clientClosed = false;
+  const emitRaw = (obj) => {
+    if (clientClosed || res.writableEnded || res.destroyed) return;
+    try {
+      res.write(`data: ${JSON.stringify(obj)}\n\n`);
+    } catch {
+      clientClosed = true;
+    }
   };
+
+  // 正文/思维链按 30ms 合并成一条 SSE：token 级事件太多，浏览器解析和重排都吃不消
+  let streamQueue = [];
+  let streamChars = 0;
+  let streamTimer = null;
+  const flushStream = () => {
+    if (!streamQueue.length) return;
+    const q = streamQueue;
+    streamQueue = [];
+    streamChars = 0;
+    if (streamTimer) {
+      clearTimeout(streamTimer);
+      streamTimer = null;
+    }
+    for (const e of q) emitRaw(e);
+  };
+  const emit = (obj) => {
+    flushStream(); // 任何非流式事件都先保证前面的正文已按顺序发出
+    emitRaw(obj);
+  };
+  const emitStream = (type, delta) => {
+    if (!delta) return;
+    streamQueue.push({ type, delta });
+    streamChars += delta.length;
+    if (streamChars >= 2048) flushStream();
+    else if (!streamTimer) streamTimer = setTimeout(flushStream, 30);
+    streamTimer?.unref?.();
+  };
+
+  // 心跳：避免长时间无输出被代理/浏览器断开，也顺带唤醒前端看门狗
+  const heartbeat = setInterval(() => emit({ type: 'ping', ts: Date.now() }), 20000);
+  heartbeat.unref?.();
 
   emit({ type: 'meta', model: cfg.model, configName: cfg.name, chatId: chat.id });
 
   // 同一会话串行执行
-  return withChatLock(chat.id, async () => {
+  try {
+    return await withChatLock(chat.id, async () => {
     // 重新读取，拿到最新历史（排队期间可能已被前一个请求更新）
     const fresh = (await readJson(chatFile(chat.id), null)) || chat;
 
@@ -2443,7 +3449,7 @@ async function handleChatStream(req, res) {
     }
     fresh.configId = cfg.id;
     fresh.updatedAt = new Date().toISOString();
-    await writeJson(chatFile(fresh.id), fresh);
+    await writeJson(chatFile(fresh.id), fresh, { pretty: false });
     emit({ type: 'title', title: fresh.title });
 
     const controller = new AbortController();
@@ -2501,20 +3507,28 @@ async function handleChatStream(req, res) {
     const settingslib = require('./lib/settings');
     const appSettings = await settingslib.load();
     const retr = appSettings.retrieval || {};
-    let embedFn = null;
-    if (retr.embedding?.enabled && retr.embedding?.model) {
+    // 嵌入源优先级：外挂 embedding profile > 旧版 settings.retrieval.embedding
+    let embedFn = await emblib.activeEmbedFn();
+    if (!embedFn && retr.embedding?.enabled && retr.embedding?.model) {
       const { makeEmbedder } = require('./lib/vector');
       embedFn = makeEmbedder({ ...retr.embedding, enabled: true });
     }
+
+    // 0) Agent 预设：人设 / 工具白名单 / 绑定知识库 / 参数（body.agentId 指定 > 当前激活）
+    let agentPreset = null;
+    try {
+      await agentslib.load();
+      agentPreset = (body.agentId && agentslib.get(body.agentId)) || agentslib.active();
+    } catch { /* 预设加载失败不影响对话 */ }
 
     // 1) 长期记忆
     if (features.memory !== false) {
       try {
         const rec = await memlib.recallMemories(text, 6);
         if (rec.length) {
-          injected.push(
-            '以下是关于用户的长期记忆（供参考，不要原样复述）：\n' + rec.map((r) => `- ${r.text}`).join('\n')
-          );
+          const memText = rec.map((r) => `- ${r.text}`).join('\n');
+          const isolated = guardIsolate(memText, 'memory', { sessionId: fresh.id, phase: 'memory' });
+          injected.push('以下是关于用户的长期记忆（供参考，不要原样复述）：\n' + isolated);
           emit({ type: 'context', kind: 'memory', count: rec.length, items: rec.map((r) => r.text) });
           pushStep('context', { kind: 'memory', count: rec.length });
         }
@@ -2530,12 +3544,12 @@ async function handleChatStream(req, res) {
           mode: retr.mode || 'hybrid',
           vecWeight: retr.vecWeight,
           embedFn,
+          docIds: Array.isArray(agentPreset?.kbDocs) && agentPreset.kbDocs.length ? agentPreset.kbDocs : undefined,
         });
         if (hits.length) {
-          injected.push(
-            '以下是从用户知识库检索到的相关片段，回答时优先依据这些内容：\n' +
-              hits.map((h, i) => `[${i + 1}] (${h.docName}) ${h.text}`).join('\n\n')
-          );
+          const kbText = hits.map((h, i) => `[${i + 1}] (${h.docName}) ${h.text}`).join('\n\n');
+          const isolated = guardIsolate(kbText, 'kb', { sessionId: fresh.id, phase: 'kb' });
+          injected.push('以下是从用户知识库检索到的相关片段，回答时优先依据这些内容：\n' + isolated);
           emit({
             type: 'context',
             kind: 'kb',
@@ -2566,7 +3580,14 @@ async function handleChatStream(req, res) {
     }
 
     // 3) 组装最终 system prompt
+    // 预设工具白名单：过滤 schema（在挂到 effectiveCfg 前生效）
+    try {
+      if (Array.isArray(agentPreset?.tools)) {
+        toolSchemas = toolSchemas.filter((s) => agentPreset.tools.includes(s.function?.name));
+      }
+    } catch { /* ignore */ }
     const sysParts = [];
+    if (agentPreset?.systemPrompt) sysParts.push(agentPreset.systemPrompt.trim());
     if (cfg.systemPrompt && cfg.systemPrompt.trim()) sysParts.push(cfg.systemPrompt.trim());
 
     // 工具能力声明：防止模型否认自己无法访问本地文件
@@ -2592,6 +3613,13 @@ async function handleChatStream(req, res) {
     effectiveCfg.systemPrompt = sysParts.length
       ? sysParts.join('\n\n')
       : '你是一个有帮助的助手。';
+    // 预设参数：temperature / 模型
+    if (agentPreset?.temperature != null) effectiveCfg.temperature = agentPreset.temperature;
+    if (agentPreset?.model) {
+      const pc = st.configs.find((c) => c.id === agentPreset.model);
+      if (pc && pc.usable !== false && pc.apiKey) effectiveCfg = { ...effectiveCfg, baseUrl: pc.baseUrl, apiKey: pc.apiKey, model: pc.model, protocol: pc.protocol };
+    }
+    if (agentPreset) emit({ type: 'agent', id: agentPreset.id, name: agentPreset.name, avatar: agentPreset.avatar, role: agentPreset.role });
 
     // 4) 上下文裁切
     const budget = Number(cfg.contextBudget) || 24000;
@@ -2632,7 +3660,7 @@ async function handleChatStream(req, res) {
           pushStep('think', { kind: 'first_token', ms: firstByteMs });
         }
         assistantText += d;
-        emit({ type: 'delta', delta: d });
+        emitStream('delta', d);
       },
       onReasoning: (d) => {
         if (firstByteMs == null) {
@@ -2640,7 +3668,7 @@ async function handleChatStream(req, res) {
           pushStep('think', { kind: 'first_token', ms: firstByteMs });
         }
         reasoning += d;
-        emit({ type: 'reasoning', delta: d });
+        emitStream('reasoning', d);
       },
       onUsage: (u) => {
         usage = u;
@@ -2816,6 +3844,18 @@ async function handleChatStream(req, res) {
             path: args.path,
             command: args.command,
           });
+
+          // ── Guard：工具白名单 / 路径越界 / 危险命令 / SSRF / 参数注入 ──
+          const gVerdict = await guardGate(call.function?.name, args, { sessionId: fresh.id, chatId: fresh.id });
+          if (!gVerdict.ok) {
+            const denyRes = { ok: false, tool: call.function?.name, error: `安全护栏：${gVerdict.reason}` };
+            results.push({ call, r: denyRes });
+            collectedResults.push({ name: call.function?.name, ok: false, error: denyRes.error });
+            emit({ type: 'tool_denied', name: call.function?.name, reason: denyRes.error, by: 'guard' });
+            pushStep('tool_result', { name: call.function?.name, ok: false, preview: denyRes.error, by: 'guard' });
+            continue;
+          }
+
           if (verdict.action === 'deny') {
             const denyRes = { ok: false, tool: call.function?.name, error: `被策略拒绝：${verdict.reason}` };
             results.push({ call, r: denyRes });
@@ -2884,7 +3924,13 @@ async function handleChatStream(req, res) {
           ...results.map(({ call, r }) => ({
             role: 'tool',
             tool_call_id: call.id,
-            content: JSON.stringify(r.ok ? r.result : { error: r.error }).slice(0, 8000),
+            // Guard：工具结果隔离包裹，防注入
+            content: guardToolContent(
+              r.ok ? JSON.stringify(r.result) : JSON.stringify({ error: r.error }),
+              call.function?.name,
+              8000,
+              { sessionId: fresh.id }
+            ),
           })),
         ];
 
@@ -2899,8 +3945,23 @@ async function handleChatStream(req, res) {
         });
       }
 
-      // 兜底：工具跑完了但模型没给任何正文，不能静默留白
-      if (!assistantText.trim() && toolRound > 0) {
+      // 判断是否为「开场白式正文」：模型调完工具后只留一句"我先看看…"就没了。
+      // 这类模型（如 glm-4.7-flash）会把工具返回当成"还要再想想"，第二轮不给正文。
+      const isPreamble = (t) => {
+        const s = String(t || '').trim();
+        if (!s) return false;
+        // 很短（<80 字）且以典型"准备动作"措辞开头，且本轮确实跑过工具
+        if (toolRound > 0 && s.length < 80 &&
+            /^(我来|我需要|我先|让我|好的[，,]?我|首先|我先看看|我先查|下面我|我将|我来帮)/.test(s)) {
+          return true;
+        }
+        return false;
+      };
+
+      // 兜底：工具跑完了但模型没给有效正文（空 / 只有开场白），不能静默留白
+      if ((!assistantText.trim() || isPreamble(assistantText)) && toolRound > 0) {
+        const preamble = isPreamble(assistantText) ? assistantText : '';
+        assistantText = ''; // 丢弃开场白，重新生成可见正文
         // 先尝试一次「不带工具」的总结调用，强制模型输出文字
         try {
           armTimeout(); // 兜底总结也重置超时
@@ -2926,23 +3987,25 @@ async function handleChatStream(req, res) {
             ...buildOpenAIMessages('', sendHistory),
             {
               role: 'user',
-              content: `这是刚才工具的真实执行结果：\n${factSheet}\n\n请用一两句话如实总结，并直接回答我的问题。`,
+              content: `这是刚才工具的真实执行结果：\n${factSheet}\n\n请直接、完整地回答用户最初的问题（用户原话见上方）。不要再说"我先看看/我来帮你"之类开场白，直接给出结果。`,
             },
           ];
-          const beforeLen = assistantText.length;
           await callWithRawMessages(plainCfg, summaryMsgs, controller.signal, {
             onDelta: (d) => {
               assistantText += d;
-              emit({ type: 'delta', delta: d });
+              emitStream('delta', d);
             },
             onReasoning: () => {},
             onUsage: () => {},
             onToolCalls: () => {},
           });
-          if (assistantText.length === beforeLen) assistantText = '';
+          // 总结调用仍为空或仍是开场白 → 交给静态兜底
+          if (!assistantText.trim() || isPreamble(assistantText)) assistantText = '';
         } catch {
           /* 总结调用失败则走静态兜底 */
         }
+        // 若最终还是空，保留原开场白至少让用户看到东西（总比完全空白强）
+        if (!assistantText.trim() && preamble) assistantText = preamble;
       }
 
       // 仍然为空 → 静态兜底，保证用户能看到东西
@@ -2958,7 +4021,7 @@ async function handleChatStream(req, res) {
           : '';
         const fallback = `工具已执行完成，但模型没有返回文字总结。${fileNote}\n\n可以换个说法再问一次，或直接查看上方工具卡片的执行结果。`;
         assistantText = fallback;
-        emit({ type: 'delta', delta: fallback });
+        emitStream('delta', fallback);
       }
 
       finished = true;
@@ -3032,12 +4095,15 @@ async function handleChatStream(req, res) {
       }
       fresh.updatedAt = new Date().toISOString();
       fresh.unread = true;
-      await writeJson(chatFile(fresh.id), fresh).catch(() => {});
+      await writeJson(chatFile(fresh.id), fresh, { pretty: false }).catch(() => {});
 
       emit({ type: 'done', finished, chatId: fresh.id });
       if (!res.writableEnded) res.end();
     }
-  });
+    });
+  } finally {
+    clearInterval(heartbeat);
+  }
 }
 
 // ───────────────────────── 启动 ─────────────────────────
@@ -3052,6 +4118,37 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// 长连接（SSE）别被 Node 默认超时误杀
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.requestTimeout = 300000;
+
+// ───────────────────────── 退出与兜底 ─────────────────────────
+let shuttingDown = false;
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n  收到 ${signal}，正在退出…`);
+  // 先把统计等缓冲写入磁盘，再关连接
+  Promise.resolve()
+    .then(() => require('./lib/stats').flush?.())
+    .catch(() => {})
+    .finally(() => {
+      server.close(() => process.exit(0));
+      // 还有 SSE 长连接时不无限等
+      setTimeout(() => process.exit(0), 1500).unref();
+    });
+}
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+// 单个请求的异常不能拖垮整个服务；记录后继续跑
+process.on('uncaughtException', (err) => {
+  console.error('  [uncaughtException]', (err && err.stack) || err);
+});
+process.on('unhandledRejection', (err) => {
+  console.error('  [unhandledRejection]', (err && err.stack) || err);
+});
+
 (async () => {
   await fsp.mkdir(CHAT_DIR, { recursive: true });
   await loadConfigs();
@@ -3063,7 +4160,7 @@ const server = http.createServer(async (req, res) => {
       console.error(`  ✗ 端口 ${PORT} 已被占用`);
       console.error('');
       console.error('  可能原因：');
-      console.error('    1. 已经有一个 MOSS Chat 在运行');
+      console.error('    1. 已经有一个 MOS 魔思 在运行');
       console.error('    2. 其他程序占用了这个端口');
       console.error('');
       console.error('  解决办法：');
@@ -3079,7 +4176,10 @@ const server = http.createServer(async (req, res) => {
   });
 
   const openBrowser = () => {
-    if (!process.argv.includes('--open')) return;
+    // 源码模式要显式 --open；双击打包后的 exe 默认自动开浏览器
+    const shouldOpen =
+      process.argv.includes('--open') || (IS_PACKED && !process.argv.includes('--no-open'));
+    if (!shouldOpen) return;
     const { exec } = require('child_process');
     const cmd =
       process.platform === 'win32'
@@ -3092,9 +4192,8 @@ const server = http.createServer(async (req, res) => {
 
   server.listen(PORT, HOST, () => {
     console.log('');
-    console.log('  ╭──────────────────────────────────────────╮');
-    console.log('  │   MOSS Chat  ·  本地多配置 AI 对话工具     │');
-    console.log('  ╰──────────────────────────────────────────╯');
+    console.log('  MOS 魔思');
+    console.log('  ──────────────────────────────────────────');
     console.log('');
     console.log(`   地址:  http://${HOST}:${PORT}`);
     console.log(`   数据:  ${DATA_DIR}`);

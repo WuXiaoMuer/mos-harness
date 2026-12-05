@@ -4,8 +4,10 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <meta name="theme-color" content="#0d0f14" />
-<title>MOSS Chat</title>
-<link rel="icon" href="/favicon.png" />
+<meta name="moss-version" content="1.4.1" />
+<title>MOS 魔思</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml" />
+<link rel="alternate icon" href="/favicon.png" />
 <link rel="apple-touch-icon" href="/favicon.png" />
 <link rel="stylesheet" href="/style.css" />
 <link rel="stylesheet" href="/chat.css" />
@@ -18,6 +20,10 @@
 <link rel="stylesheet" href="/anim.css" />
 <link rel="stylesheet" href="/refine.css" />
 <link rel="stylesheet" href="/layout.css" />
+<link rel="stylesheet" href="/preview.css" />
+<link rel="stylesheet" href="/uee.css" />
+<link rel="stylesheet" href="/appearance.css" />
+<link rel="stylesheet" href="/admin.css" />
 </head>
 <body>
 <div class="app">
@@ -25,10 +31,20 @@
   <aside class="sidebar" id="sidebar">
     <div class="brand">
       <div class="brand-dot"></div>
-      <div class="brand-text">MOSS Chat</div>
+      <div class="brand-text">MOS 魔思</div>
+      <button class="icon-btn" id="btnCollapseSide" title="收起侧栏（Ctrl+B）">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/><path d="M16 10l-2 2 2 2"/>
+        </svg>
+      </button>
     </div>
 
-    <button class="btn btn-primary btn-block" id="btnNewChat">＋ 新对话</button>
+    <button class="btn btn-primary btn-block" id="btnNewChat">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+           stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+      <span>新对话</span>
+    </button>
 
     <div class="side-section side-grow">
       <div class="side-tabs">
@@ -44,19 +60,39 @@
       <span id="statusDot" class="dot"></span>
       <span id="statusText">就绪</span>
       <span style="flex:1"></span>
-      <button class="icon-btn" id="btnTheme" title="配色主题">🎨</button>
-      <button class="icon-btn" id="btnSideSettings" title="设置">⚙</button>
+      <button class="icon-btn" id="btnTheme" title="外观（Ctrl+,）">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+             stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.8 0-1.8 1.2-2.2 2.7-2.2H18a4 4 0 0 0 4-4c0-5-4.5-10-10-10z"/>
+          <circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/>
+          <circle cx="12" cy="7.5" r="1.1" fill="currentColor" stroke="none"/>
+          <circle cx="16" cy="10" r="1.1" fill="currentColor" stroke="none"/>
+        </svg>
+      </button>
+      <button class="icon-btn" id="btnSideSettings" title="设置">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+             stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3.2"/>
+          <path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/>
+        </svg>
+      </button>
     </div>
   </aside>
 
   <!-- 主区 -->
   <main class="main">
     <header class="topbar">
-      <button class="icon-btn only-mobile" id="btnToggleSide">☰</button>
+      <button class="icon-btn only-mobile" id="btnToggleSide" title="显示侧栏（Ctrl+B）">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
       <div class="topbar-title" id="chatTitle">新对话</div>
       <div class="topbar-model" id="topbarModel"></div>
       <button class="icon-btn bell-btn" id="btnBell" title="任务中心">
-        🔔
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 9a6 6 0 0 0-12 0c0 6-2 7-2 7h16s-2-1-2-7"/><path d="M10.5 20a2 2 0 0 0 3 0"/>
+        </svg>
         <span class="bell-badge" id="bellBadge">0</span>
       </button>
       <div class="topbar-progress" id="topbarProgress"><i></i></div>
@@ -76,7 +112,6 @@
 
     <div class="composer">
       <div class="composer-top">
-        <span id="permHost"></span>
         <div class="quick-phrases" id="quickPhrases"></div>
       </div>
       <div class="attachments" id="attachments"></div>
@@ -115,6 +150,12 @@
           </svg>
         </button>
 
+        <!-- Agent 预设切换 -->
+        <button class="agent-pick" id="btnAgentPick" title="Agent 预设">
+          <span class="ap-avatar" id="agentPillAvatar">M</span>
+          <span id="agentPillLabel">通用助手</span>
+        </button>
+
         <!-- 上下文占用环 -->
         <button class="ctx-ring-btn" id="btnCtxRing" title="上下文占用">
           <svg class="ctx-ring" viewBox="0 0 36 36" width="20" height="20">
@@ -127,6 +168,8 @@
         </button>
 
         <span class="spacer"></span>
+
+        <span id="permHost"></span>
 
         <button class="icon-btn" id="btnParams" title="参数调节">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
@@ -202,7 +245,7 @@
 
 <!-- 通用抽屉 -->
 <div class="drawer-mask hidden" id="drawerMask">
-  <div class="drawer">
+  <div class="drawer" id="drawer">
     <div class="drawer-head">
       <span id="drawerTitle">面板</span>
       <span class="grow"></span>
@@ -216,17 +259,19 @@
 <!-- 上传输入 -->
 <input type="file" id="docInput" accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.html,.json,.log,.py,.js,.ts" multiple hidden />
 
-<script src="/icons.js?v=16"></script>
-<script src="/markdown.js?v=16"></script>
-<script src="/ui.js?v=16"></script>
-<script src="/panels.js?v=16"></script>
-<script src="/panels2.js?v=16"></script>
-<script src="/addmodel.js?v=16"></script>
-<script src="/theme.js?v=16"></script>
-<script src="/widgets.js?v=16"></script>
-<script src="/harness.js?v=16"></script>
-<script src="/notify.js?v=16"></script>
-<script src="/composer.js?v=16"></script>
-<script src="/app.js?v=16"></script>
+<script src="/icons.js?v=22"></script>
+<script src="/markdown.js?v=22"></script>
+<script src="/ui.js?v=22"></script>
+<script src="/panels.js?v=22"></script>
+<script src="/panels2.js?v=22"></script>
+<script src="/addmodel.js?v=22"></script>
+<script src="/theme.js?v=22"></script>
+<script src="/widgets.js?v=22"></script>
+<script src="/harness.js?v=22"></script>
+<script src="/notify.js?v=22"></script>
+<script src="/composer.js?v=22"></script>
+<script src="/release.js?v=22"></script>
+<script src="/admin.js?v=22"></script>
+<script src="/app.js?v=22"></script>
 </body>
 </html>

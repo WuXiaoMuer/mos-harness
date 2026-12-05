@@ -23,11 +23,23 @@ const state = {
 // ───────────────────────── API ─────────────────────────
 async function api(method, url, body) {
   const opt = { method, headers: {} };
+  const tok = localStorage.getItem('moss-token');
+  if (tok) opt.headers.authorization = 'Bearer ' + tok;
   if (body !== undefined) {
     opt.headers['Content-Type'] = 'application/json';
     opt.body = JSON.stringify(body);
   }
   const r = await fetch(url, opt);
+  if (r.status === 401 && url.startsWith('/api/') && !url.startsWith('/api/auth/')) {
+    // 多用户模式：弹登录，登录后重试一次
+    await new Promise((resolve) => window.Admin?.login?.(resolve) || resolve());
+    const tok2 = localStorage.getItem('moss-token');
+    if (tok2) {
+      const r2 = await fetch(url, { ...opt, headers: { ...opt.headers, authorization: 'Bearer ' + tok2 } });
+      const j2 = await r2.json().catch(() => ({}));
+      if (r2.ok && j2.ok !== false) return j2;
+    }
+  }
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
@@ -129,15 +141,51 @@ function updateChatRing(chatId, percent, status) {
   window.Notify?.setRingProgress?.(ring, percent);
 }
 
+// 会话列表按时间分组：置顶 / 今天 / 昨天 / 近 7 天 / 更早
+function chatBucket(c, now) {
+  if (c.pinned) return 'pinned';
+  const t = new Date(c.updatedAt || c.createdAt || 0).getTime();
+  if (!t) return 'older';
+  const d = new Date(t);
+  const sameDay = (a, b) =>
+    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (sameDay(d, now)) return 'today';
+  const y = new Date(now.getTime() - 86400000);
+  if (sameDay(d, y)) return 'yesterday';
+  if (now.getTime() - t < 7 * 86400000) return 'week';
+  return 'older';
+}
+
+const BUCKET_LABEL = { pinned: '置顶', today: '今天', yesterday: '昨天', week: '近 7 天', older: '更早' };
+
 function renderChatList() {
   const box = $('chatList');
   box.innerHTML = '';
+
   if (state.chats.length === 0) {
-    box.appendChild(el('div', 'chat-item', '暂无会话'));
+    const empty = el('div', 'cl-empty');
+    const ic = el('div', 'cl-empty-ic');
+    ic.innerHTML = window.Icons ? window.Icons.icon('message', 18) : '';
+    empty.appendChild(ic);
+    empty.appendChild(el('div', 'cl-empty-t', '还没有会话'));
+    empty.appendChild(el('div', 'cl-empty-d', '在右边发一条消息，就会自动存到这里'));
+    box.appendChild(empty);
     return;
   }
+
+  const now = new Date();
+  const frag = document.createDocumentFragment();
+  let lastBucket = '';
+
   for (const c of state.chats) {
+    const bucket = chatBucket(c, now);
+    if (bucket !== lastBucket) {
+      lastBucket = bucket;
+      frag.appendChild(el('div', 'cl-group', BUCKET_LABEL[bucket] || '更早'));
+    }
+
     const item = el('div', 'chat-item' + (state.chat && state.chat.id === c.id ? ' active' : ''));
+    item.title = c.title || '未命名';
 
     // 该会话正在生成时显示转动进度环
     const ringState = state.chatRings?.[c.id];
@@ -153,13 +201,17 @@ function renderChatList() {
     const body = el('div', 'ci-body');
     const title = el('div', 'ci-title');
     if (c.unread) title.appendChild(el('span', 'unread-dot'));
-    if (c.pinned) title.appendChild(el('span', 'pin', '📌'));
     title.appendChild(el('span', null, c.title || '未命名'));
     body.appendChild(title);
 
     const sub = el('div', 'ci-sub');
-    if (c.model) sub.appendChild(el('span', null, c.model));
-    sub.appendChild(el('span', null, `${c.count} 条`));
+    const parts = [];
+    if (c.model) parts.push(c.model);
+    parts.push(c.count ? `${c.count} 条` : '空会话');
+    parts.forEach((txt, i) => {
+      if (i) sub.appendChild(el('span', 'ci-sep', '·'));
+      sub.appendChild(el('span', null, txt));
+    });
     body.appendChild(sub);
 
     item.appendChild(body);
@@ -189,8 +241,9 @@ function renderChatList() {
 
     item.appendChild(acts);
     item.onclick = () => openChat(c.id);
-    box.appendChild(item);
+    frag.appendChild(item);
   }
+  box.appendChild(frag);
 }
 
 async function newChat() {
@@ -395,6 +448,37 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
+/**
+ * 流式气泡只给“最后几个字”套模糊入场，前面的字保持清晰。
+ * 每帧重渲染 Markdown 后调用，效果像文字尾巴在逐字变清楚。
+ */
+function wrapStreamTail(root, maxChars = 10) {
+  if (!root || !document.createTreeWalker) return;
+  const walker = document.createTreeWalker(root, 4, null, false);
+  let last = null;
+  let n;
+  while ((n = walker.nextNode())) {
+    if (n.nodeValue && n.nodeValue.trim()) last = n;
+  }
+  if (!last) return;
+
+  let end = last.nodeValue.length;
+  while (end > 0 && /\s/.test(last.nodeValue[end - 1])) end--;
+  if (end <= 0) return;
+
+  const start = Math.max(0, end - maxChars);
+  const tail = last.nodeValue.slice(start, end);
+  if (!tail.trim()) return;
+
+  const after = last.splitText(start);
+  const rest = after.nodeValue.slice(tail.length);
+  const span = document.createElement('span');
+  span.className = 'stream-tail';
+  span.textContent = tail;
+  after.parentNode.replaceChild(span, after);
+  if (rest) span.parentNode.insertBefore(document.createTextNode(rest), span.nextSibling);
+}
+
 /** 判断颜色明暗，用于自动决定文字色 */
 function isLightHex(hex) {
   const h = String(hex || '').replace('#', '');
@@ -412,7 +496,7 @@ function isLightHex(hex) {
 const DEFAULT_IDENTITY = {
   userName: '你',
   userAvatar: '🙂',
-  aiName: 'MOSS',
+  aiName: '魔思',
   aiAvatar: '🌙',
   userColor: '',
   aiColor: '',
@@ -428,6 +512,7 @@ function loadIdentity() {
     saved = JSON.parse(localStorage.getItem(IDENTITY_KEY) || '{}');
   } catch {}
   const id = { ...DEFAULT_IDENTITY, ...saved };
+  if (id.aiName === 'MOSS' || id.aiName === 'MOSS 魔思 Agent') id.aiName = '魔思';
   if (LEGACY_COLORS.includes(String(id.userColor).toLowerCase())) id.userColor = '';
   if (LEGACY_COLORS.includes(String(id.aiColor).toLowerCase())) id.aiColor = '';
   return id;
@@ -484,6 +569,8 @@ function messageNode(m, opts = {}) {
     for (const src of m.images) {
       const img = el('img');
       img.src = src;
+      img.loading = 'lazy';
+      img.decoding = 'async';
       img.onclick = () => window.open(src, '_blank');
       box.appendChild(img);
     }
@@ -534,10 +621,7 @@ function messageNode(m, opts = {}) {
   // 底部状态栏（附带上下文占比）
   if (window.UI) {
     const cfg = state.configs?.find((c) => c.id === m.configId) || activeConfig();
-    if (m._ctxPct == null && cfg?.contextBudget) {
-      const used = window.Composer?.estHistory?.(state.chat?.messages || []) || 0;
-      m._ctxPct = Math.min(100, Math.round((used / cfg.contextBudget) * 100));
-    }
+    if (m._ctxPct == null && cfg?.contextBudget) m._ctxPct = currentCtxPct(cfg.contextBudget);
     body.appendChild(
       window.UI.buildStatusBar(m, {
         onTrace: (taskId) => showTrace(m.chatId || state.chat?.id, taskId),
@@ -590,22 +674,42 @@ async function showTrace(chatId, taskId) {
   }
 }
 
+// 上下文占比：按「消息条数 + 末条长度」缓存，避免渲染 N 条消息时把整段历史估算 N 遍
+let ctxEstCache = { key: '', pct: null };
+function currentCtxPct(budget) {
+  const b = Number(budget) || activeConfig()?.contextBudget;
+  if (!b) return null;
+  const msgs = state.chat?.messages || [];
+  const last = msgs[msgs.length - 1];
+  const key = `${msgs.length}:${b}:${last ? String(last.content || '').length : 0}`;
+  if (ctxEstCache.key === key) return ctxEstCache.pct;
+  const used = window.Composer?.estHistory?.(msgs) || 0;
+  ctxEstCache = { key, pct: Math.min(100, Math.round((used / b) * 100)) };
+  return ctxEstCache.pct;
+}
+
 function renderMessages() {
   const box = $('messages');
   box.innerHTML = '';
   $('chatTitle').textContent = state.chat ? state.chat.title : '新对话';
 
-  if (!state.chat || state.chat.messages.length === 0) {
+  const empty = !state.chat || state.chat.messages.length === 0;
+  // 空白页时收起常用词，输入区只留权限和输入框
+  document.body.classList.toggle('no-chat', empty);
+  if (empty) {
     box.appendChild(buildWelcome());
     return;
   }
 
   // 历史消息多时不逐条播入场动画，避免打开会话时闪烁
   box.classList.add('no-anim');
+  // 先拼进 DocumentFragment，最后一次性挂载，减少长会话的重复重排
+  const frag = document.createDocumentFragment();
   for (const m of state.chat.messages) {
-    box.appendChild(messageNode(m, { reasoningOpen: false }));
+    frag.appendChild(messageNode(m, { reasoningOpen: false }));
   }
-  scrollToBottom();
+  box.appendChild(frag);
+  scrollToBottom(true);
 
   // 下一帧恢复动画，后续新消息才有入场效果
   requestAnimationFrame(() => {
@@ -613,31 +717,125 @@ function renderMessages() {
   });
 }
 
+// 欢迎页的起手卡：点击填入输入框，不自动发送
+const STARTERS = [
+  { icon: 'pencil', title: '写代码', desc: '说清需求，直接给可运行的代码和解释', prompt: '帮我用 Python 写一个 ' },
+  { icon: 'bulb', title: '解释概念', desc: '把复杂的东西讲成人话，配例子', prompt: '用通俗的话解释一下 ' },
+  { icon: 'file', title: '总结文档', desc: '点左下 📎 上传 PDF / Word / 表格，我提炼要点', prompt: '帮我总结这份文档的核心要点，并列出待办事项' },
+  { icon: 'steps', title: '交给执行器', desc: '把目标拆成任务图，并行执行、校验、汇总', prompt: '请用任务图执行器完成这个目标：' },
+];
+
+const APP_VERSION = (document.querySelector('meta[name="moss-version"]') || {}).content || '';
+
 function buildWelcome() {
   const cfg = activeConfig();
   const w = el('div', 'welcome');
   w.id = 'welcome';
-  w.appendChild(el('h1', null, '开始新的对话'));
-  const p = el('p');
-  p.innerHTML = '当前使用 <b>' + (cfg ? `${cfg.model} · ${cfg.name}` : '—') + '</b>';
-  w.appendChild(p);
-  const tips = el('div', 'welcome-tips');
-  for (const t of [
-    ['Nex-N2.6', '推理模型，支持文本 / 图片 / 视频，限时免费'],
-    ['MOSS-VL-1.0', '纯视觉理解，图片识别更干净，限时免费'],
-    ['并发上限 3', '超出会自动排队，不会直接报错'],
-  ]) {
-    const d = el('div', 'tip');
-    d.innerHTML = `<b>${t[0]}</b> ${t[1]}`;
-    tips.appendChild(d);
+
+  // logo 是 CSS 蒙版（颜色跟随强调色），这里只放占位
+  w.appendChild(el('div', 'wl-logo'));
+
+  const eyebrow = el('div', 'wl-eyebrow');
+  eyebrow.appendChild(el('span', null, '本地智能体'));
+  if (APP_VERSION) {
+    eyebrow.appendChild(el('span', 'wl-dot', '·'));
+    eyebrow.appendChild(el('span', null, 'v' + APP_VERSION));
   }
-  w.appendChild(tips);
+  w.appendChild(eyebrow);
+
+  w.appendChild(el('h1', null, '你好，我是魔思'));
+  const sub = el('div', 'wl-sub');
+  sub.innerHTML = cfg
+    ? `当前模型 <b>${escapeHtml(cfg.model || '')}</b>${cfg.name ? ' · ' + escapeHtml(cfg.name) : ''}`
+    : '还没有选择模型，点下方「选择模型」接入一个';
+  w.appendChild(sub);
+
+  const grid = el('div', 'wl-grid');
+  for (const c of STARTERS) {
+    const card = el('div', 'wl-card');
+    const icon = el('div', 'wl-card-icon');
+    icon.innerHTML = window.Icons ? window.Icons.icon(c.icon, 15) : '';
+    card.appendChild(icon);
+    const body = el('div', 'wl-card-body');
+    body.appendChild(el('div', 'wl-card-title', c.title));
+    body.appendChild(el('div', 'wl-card-desc', c.desc));
+    card.appendChild(body);
+    const arrow = el('div', 'wl-card-arrow');
+    arrow.innerHTML = window.Icons ? window.Icons.icon('arrowRight', 13) : '→';
+    card.appendChild(arrow);
+    card.onclick = () => {
+      const inp = $('input');
+      if (!inp) return;
+      inp.value = c.prompt;
+      inp.focus();
+      inp.dispatchEvent(new Event('input'));
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+    };
+    grid.appendChild(card);
+  }
+  w.appendChild(grid);
+
+  const caps = el('div', 'wl-caps');
+  for (const [k, t] of [
+    ['DAG', '任务图'],
+    ['ReAct', '工具调用'],
+    ['KB', '知识库'],
+    ['MEM', '长期记忆'],
+    ['SSE', '流式输出'],
+  ]) {
+    const chip = el('div', 'wl-cap');
+    chip.appendChild(el('b', null, k));
+    chip.appendChild(document.createTextNode(t));
+    caps.appendChild(chip);
+  }
+  w.appendChild(caps);
+
+  const kbd = el('div', 'wl-kbd');
+  const key = (t) => el('kbd', null, t);
+  kbd.appendChild(document.createTextNode('Enter 发送 · Shift+Enter 换行 · '));
+  kbd.appendChild(key('Ctrl'));
+  kbd.appendChild(document.createTextNode(' B 侧栏 · '));
+  kbd.appendChild(key('Ctrl'));
+  kbd.appendChild(document.createTextNode(' , 外观'));
+  w.appendChild(kbd);
+
   return w;
 }
 
-function scrollToBottom() {
+// 滚动：默认「贴底」才跟随，用户往上翻时不再被强行拽回底部；用 rAF 合并多次调用
+let stickToBottom = true;
+let scrollRaf = 0;
+
+function rafOnce(fn) {
+  if (typeof requestAnimationFrame === 'function') return requestAnimationFrame(fn);
+  return setTimeout(fn, 16);
+}
+
+function isNearBottom(box, pad = 140) {
+  return box.scrollHeight - box.scrollTop - box.clientHeight < pad;
+}
+
+function scrollToBottom(force = false) {
   const box = $('messages');
-  box.scrollTop = box.scrollHeight;
+  if (!box) return;
+  if (force) stickToBottom = true;
+  if (!stickToBottom) return;
+  if (scrollRaf) return;
+  scrollRaf = rafOnce(() => {
+    scrollRaf = 0;
+    box.scrollTop = box.scrollHeight;
+  });
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener(
+    'scroll',
+    (e) => {
+      const box = e.target;
+      if (box && box.id === 'messages') stickToBottom = isNearBottom(box);
+    },
+    true
+  );
 }
 
 // ───────────────────────── 发送 ─────────────────────────
@@ -680,7 +878,7 @@ async function send() {
   box.appendChild(messageNode(userMsg));
   const asstNode = messageNode(asstMsg, { streaming: true });
   box.appendChild(asstNode);
-  scrollToBottom();
+  scrollToBottom(true);
 
   const bubble = asstNode.querySelector('.bubble');
   const bodyEl = asstNode.querySelector('.msg-body');
@@ -697,31 +895,68 @@ async function send() {
     bodyEl.insertBefore(reasoningDet, bodyEl.children[1] || null);
   };
 
-  // 流式渲染节流（约 40ms 一次），兼顾流畅度与动画不被打断
-  let pendingRender = false;
-  let lastRenderAt = 0;
-  const RENDER_INTERVAL = 40;
+  // 流式显示队列：SSE 可能一次送来一大段，这里按“每次几个字”追上去，
+  // 积压越多步长越大，避免界面落后 token。
+  let revealed = 0;
+  let revealTimer = 0;
+  let lastRevealAt = 0;
+
+  const renderInterval = () => {
+    const len = asstMsg.content.length;
+    return len < 2500 ? 33 : len < 9000 ? 45 : len < 20000 ? 60 : 80;
+  };
 
   function doRender() {
     if (!bubble || !bubble.isConnected) return;
-    bubble.innerHTML = window.MD ? window.MD.render(asstMsg.content) : escapeHtml(asstMsg.content);
+    const shown = asstMsg.content.slice(0, revealed);
+    bubble.classList.add('is-streaming');
+    if (!shown) {
+      bubble.innerHTML = '';
+      bubble.appendChild(el('span', 'typing'));
+    } else {
+      bubble.innerHTML = window.MD ? window.MD.render(shown) : escapeHtml(shown);
+      wrapStreamTail(bubble);
+    }
     bubble.appendChild(el('span', 'cursor-blink'));
-    // 记住哪些块已播过动画，避免每次重渲染都重播
-    bubble.querySelectorAll('.md-p, .md-h1, .md-h2, .md-h3, .code-block, ul, ol, .md-quote, .md-table-wrap').forEach((n, i, arr) => {
-      if (i < arr.length - 1) n.style.animation = 'none';
-    });
-    lastRenderAt = Date.now();
+    lastRevealAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     scrollToBottom();
   }
 
-  function scheduleBubbleRender() {
-    if (pendingRender) return;
-    const wait = Math.max(0, RENDER_INTERVAL - (Date.now() - lastRenderAt));
-    pendingRender = true;
-    setTimeout(() => {
-      pendingRender = false;
+  function revealTick() {
+    revealTimer = 0;
+    if (!bubble || !bubble.isConnected) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dt = Math.min(160, Math.max(16, now - (lastRevealAt || now - 33)));
+    lastRevealAt = now;
+
+    const backlog = asstMsg.content.length - revealed;
+    if (backlog > 0) {
+      // 目标大约 120ms 追平；积压大时一帧多显示一些，不拖着
+      const rate = Math.max(32, backlog / 0.12);
+      const step = Math.max(1, Math.min(backlog, Math.ceil((rate * dt) / 1000)));
+      revealed += step;
       doRender();
-    }, wait);
+    }
+
+    if (revealed < asstMsg.content.length) {
+      revealTimer = setTimeout(revealTick, renderInterval());
+    }
+  }
+
+  function scheduleBubbleRender() {
+    if (revealTimer) return;
+    revealTimer = setTimeout(revealTick, 0);
+  }
+
+  async function finishReveal() {
+    if (!bubble || !bubble.isConnected) return;
+    const started = Date.now();
+    // 收尾时最多再播 500ms；积压太大就直接落到最终文本
+    while (revealed < asstMsg.content.length && Date.now() - started < 500) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    revealed = asstMsg.content.length;
+    doRender();
   }
 
   state.streaming = true;
@@ -888,9 +1123,9 @@ async function send() {
           // 服务端剥掉了 [建议]/[询问] 标记，用干净正文覆盖
           if (typeof ev.clean === 'string' && ev.clean) {
             asstMsg.content = ev.clean;
-            if (bubble) {
-              bubble.innerHTML = window.MD ? window.MD.render(ev.clean) : escapeHtml(ev.clean);
-            }
+            // 不要直接整段覆盖，继续走显示队列，避免流式效果在收尾时突然跳完
+            revealed = Math.min(revealed, ev.clean.length);
+            scheduleBubbleRender();
           }
           if (Array.isArray(ev.suggestions) && ev.suggestions.length) {
             asstMsg.suggestions = ev.suggestions;
@@ -959,7 +1194,13 @@ async function send() {
       setTimeout(() => asstMsg._progress?.parentNode && asstMsg._progress.classList.add('is-done'), 700);
     }
 
-    // 用最终状态重渲染这条消息
+    // 用最终状态重渲染这条消息；用户点停止时直接落全量，不再慢慢播
+    if (ctrl.signal.aborted) {
+      revealed = asstMsg.content.length;
+      doRender();
+    } else {
+      await finishReveal();
+    }
     const fresh = messageNode(asstMsg, { reasoningOpen: false });
     if (asstNode.parentNode) asstNode.parentNode.replaceChild(fresh, asstNode);
 
@@ -1093,7 +1334,16 @@ $('btnCloseModal').onclick = closeModal;
 $('modalMask').onclick = (e) => {
   if (e.target === $('modalMask')) closeModal();
 };
-$('btnToggleSide').onclick = () => $('sidebar').classList.toggle('open');
+// 侧栏：手机端是抽屉式开合；桌面端是整体折叠（Ctrl+B）
+$('btnToggleSide').onclick = () => {
+  if (window.innerWidth > 760) {
+    window.Theme && window.Theme.setSidebarCollapsed(!window.Theme.isSidebarCollapsed());
+  } else {
+    $('sidebar').classList.toggle('open');
+  }
+};
+const btnCollapseSide = $('btnCollapseSide');
+if (btnCollapseSide) btnCollapseSide.onclick = () => window.Theme && window.Theme.setSidebarCollapsed(true);
 
 // 统一切换配置的入口（胶囊菜单、下拉、设置面板都走这里）
 async function switchConfig(configId) {
@@ -1286,6 +1536,8 @@ Object.assign(window.App || (window.App = {}), {
       const r = await fetch('/api/settings');
       const j = await r.json();
       state.settings = j.settings || {};
+      // 外观（主题 / 布局 / 背景 / 自定义 CSS）以服务端为同步点，字号 / 密度一起应用
+      if (window.Theme?.applyAll) window.Theme.applyAll(state.settings.ui);
       if (window.Panels?.applyUiSettings) window.Panels.applyUiSettings(state.settings.ui);
     } catch {
       state.settings = {};
