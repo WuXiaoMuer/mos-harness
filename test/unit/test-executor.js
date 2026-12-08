@@ -6,10 +6,10 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { ToolRegistry } = require('./lib/registry');
-const { HookBus } = require('./lib/hooks');
-const { ApprovalEngine } = require('./lib/approval');
-const { AgentExecutor, normalizePlan } = require('./lib/executor');
+const { ToolRegistry } = require('../../lib/registry');
+const { HookBus } = require('../../lib/hooks');
+const { ApprovalEngine } = require('../../lib/approval');
+const { AgentExecutor, normalizePlan } = require('../../lib/executor');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-executor-test-'));
 let pass = 0;

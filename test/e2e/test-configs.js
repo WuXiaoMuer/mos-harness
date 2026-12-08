@@ -1,4 +1,5 @@
 'use strict';
+require('./_gate')({ need: 'model' });
 // 验证全部配置能否真实对话
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
 

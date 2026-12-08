@@ -3,8 +3,8 @@
 process.env.MOSS_CHAT_DATA = require('path').join(require('os').tmpdir(), 'moss-fed-test-' + Date.now());
 require('fs').mkdirSync(process.env.MOSS_CHAT_DATA, { recursive: true });
 const http = require('http');
-const F = require('./lib/federation');
-const G = require('./lib/guard');
+const F = require('../../lib/federation');
+const G = require('../../lib/guard');
 
 let pass = 0, fail = 0;
 const t = (n, c, x) => { c ? pass++ : fail++; console.log((c ? '  ✓ ' : '  ✗ ') + n, c ? '' : (() => { try { return JSON.stringify(x).slice(0, 200); } catch { return String(x); } })()); };

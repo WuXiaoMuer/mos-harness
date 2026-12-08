@@ -7,10 +7,10 @@ const fs = require('fs');
 const TMP = path.join(os.tmpdir(), 'moss-harness-test-' + Date.now());
 fs.mkdirSync(TMP, { recursive: true });
 
-const { ToolRegistry } = require('./lib/registry');
-const { HookBus } = require('./lib/hooks');
-const { ApprovalEngine, matchPattern } = require('./lib/approval');
-const { AgentHarness } = require('./lib/agent');
+const { ToolRegistry } = require('../../lib/registry');
+const { HookBus } = require('../../lib/hooks');
+const { ApprovalEngine, matchPattern } = require('../../lib/approval');
+const { AgentHarness } = require('../../lib/agent');
 
 let pass = 0;
 let fail = 0;

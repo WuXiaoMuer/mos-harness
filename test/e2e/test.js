@@ -1,4 +1,5 @@
 'use strict';
+require('./_gate')({ need: 'model' });
 // 端到端测试脚本：配置 CRUD、错误路径、并发排队
 const BASE = 'http://127.0.0.1:8787';
 

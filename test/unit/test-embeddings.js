@@ -3,8 +3,8 @@
 process.env.MOSS_CHAT_DATA = require('path').join(require('os').tmpdir(), 'moss-emb-test-' + Date.now());
 require('fs').mkdirSync(process.env.MOSS_CHAT_DATA, { recursive: true });
 const http = require('http');
-const E = require('./lib/embeddings');
-const { hybridSearch, cosine } = require('./lib/vector');
+const E = require('../../lib/embeddings');
+const { hybridSearch, cosine } = require('../../lib/vector');
 
 let pass = 0, fail = 0;
 const t = (n, c, x) => { c ? pass++ : fail++; console.log((c ? '  ✓ ' : '  ✗ ') + n, c ? '' : JSON.stringify(x).slice(0, 200)); };

@@ -2,7 +2,7 @@
 // Agents 预设测试：CRUD / 内置覆盖 / 校验 / 切换 / 导入导出 / 应用
 process.env.MOSS_CHAT_DATA = require('path').join(require('os').tmpdir(), 'moss-agents-test-' + Date.now());
 require('fs').mkdirSync(process.env.MOSS_CHAT_DATA, { recursive: true });
-const A = require('./lib/agents');
+const A = require('../../lib/agents');
 
 let pass = 0, fail = 0;
 const t = (n, c, x) => { c ? pass++ : fail++; console.log((c ? '  ✓ ' : '  ✗ ') + n, c ? '' : (() => { try { return JSON.stringify(x).slice(0, 200); } catch { return String(x); } })()); };

@@ -92,6 +92,7 @@
           <a data-tab="embeddings">向量模型</a>
           <a data-tab="nodes">节点联邦</a>
           <a data-tab="proxy">网络代理</a>
+          <a data-tab="policy">执行策略</a>
         </nav>
         <div class="adm-side-foot">
           <span class="adm-user" id="admUser"></span>
@@ -115,7 +116,7 @@
     root.querySelectorAll('.adm-nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === t));
     const page = root.querySelector('#admPage');
     page.innerHTML = '';
-    const render = { overview: renderOverview, data: renderData, accounts: renderAccounts, security: renderSecurity, agents: renderAgents, embeddings: renderEmbeddings, nodes: renderNodes, proxy: renderProxy }[t];
+    const render = { overview: renderOverview, data: renderData, accounts: renderAccounts, security: renderSecurity, agents: renderAgents, embeddings: renderEmbeddings, nodes: renderNodes, proxy: renderProxy, policy: renderPolicy }[t];
     render(page, force).catch((e) => page.appendChild(el('div', 'adm-err', '加载失败：' + e.message)));
   }
 
@@ -939,6 +940,112 @@
       const d = st.diagnosis;
       detail.textContent = d ? d.message : ('错误：' + (st.error || '未知'));
     }
+  }
+
+  // ───────────────────────── 执行策略 ─────────────────────────
+  async function renderPolicy(box) {
+    const d = await api('/api/policy');
+    const p = d.policy;
+    box.appendChild(el('h3', null, '执行策略'));
+    box.appendChild(el('p', 'adm-p', '每个能力是一个独立开关，默认关闭以保持最低成本。开启的能力都消耗同一份预算；预算紧张时自动按代价从高到低降级，而不是整个任务失败。'));
+
+    // 当前摘要
+    const sum = el('div', 'adm-panel');
+    sum.appendChild(el('div', 'adm-k', '当前模式'));
+    const srow = el('div', 'adm-inline');
+    srow.appendChild(el('span', 'adm-v', d.summary.label));
+    sum.appendChild(srow);
+    const cost = d.cost.perNode;
+    sum.appendChild(el('div', 'adm-m', `每节点额外模型调用：校验 +${cost.verify} · 辩论 +${cost.debate} · 择优 +${cost.bestOf}`));
+    box.appendChild(sum);
+
+    const dirty = el('div', 'adm-err'); dirty.style.display = 'none';
+    box.appendChild(dirty);
+    let changed = false;
+    const mark = () => { changed = true; dirty.style.display = 'block'; dirty.textContent = '有未保存的修改'; };
+
+    // 能力开关
+    const caps = el('div', 'adm-panel');
+    caps.appendChild(el('div', 'adm-k', '能力开关'));
+    const toggle = (key, get, set, label, desc, costText, need) => {
+      const row = el('div', 'adm-row');
+      const g = el('div', 'adm-grow');
+      g.appendChild(el('div', 'adm-t', label));
+      g.appendChild(el('div', 'adm-m', desc + (costText ? ` · 代价：${costText}` : '') + (need ? ` · 依赖：${need}` : '')));
+      row.appendChild(g);
+      const st = el('span', 'chip ' + (get() ? 'ok' : ''), get() ? '开启' : '关闭');
+      row.appendChild(st);
+      const b = el('button', 'adm-tab' + (get() ? ' active' : ''), get() ? '已开启' : '开启');
+      b.onclick = () => {
+        set(!get());
+        st.textContent = get() ? '开启' : '关闭';
+        st.className = 'chip ' + (get() ? 'ok' : '');
+        b.textContent = get() ? '已开启' : '开启';
+        b.className = 'adm-tab' + (get() ? ' active' : '');
+        mark();
+      };
+      row.appendChild(b);
+      caps.appendChild(row);
+    };
+    toggle('verify', () => p.verify, (v) => (p.verify = v), '节点校验', '每个节点输出由校验器判断是否完成目标', '+1 次/节点');
+    toggle('reflect', () => p.reflect && p.verify, (v) => (p.reflect = v), '反思重试', '校验不通过时带修正意见重试', '按重试次数', '校验');
+    toggle('debate', () => p.debate.enabled, (v) => (p.debate.enabled = v), '多智能体辩论', '单个校验器说不通过时，多个评审独立复核，再由裁判综合', `+${p.debate.reviewers + (p.debate.judge ? 1 : 0)} 次/争议节点`, '校验');
+    toggle('bestOf', () => p.bestOf.enabled, (v) => (p.bestOf.enabled = v), '择优', '关键节点并行多份输出，择优采用（即将推出）', `+${p.bestOf.n * 2 - 2} 次/关键节点`, '校验');
+    box.appendChild(caps);
+
+    // 辩论参数
+    if (p.debate.enabled) {
+      const dp = el('div', 'adm-panel');
+      dp.appendChild(el('div', 'adm-k', '辩论参数'));
+      const f = el('div', 'adm-form');
+      const rv = el('input'); rv.type = 'number'; rv.min = 1; rv.max = 7; rv.value = p.debate.reviewers;
+      rv.oninput = () => { p.debate.reviewers = Number(rv.value); mark(); };
+      const jw = el('select');
+      for (const [v, l] of [[true, '裁判综合'], [false, '多数票']]) { const o = el('option', null, l); o.value = String(v); o.selected = p.debate.judge === v; jw.appendChild(o); }
+      jw.onchange = () => { p.debate.judge = jw.value === 'true'; mark(); };
+      f.appendChild(rv); f.appendChild(jw);
+      dp.appendChild(f);
+      box.appendChild(dp);
+    }
+
+    // 预算
+    const bp = el('div', 'adm-panel');
+    bp.appendChild(el('div', 'adm-k', '预算（所有能力共享）'));
+    const bf = el('div', 'adm-form');
+    const num = (label, key, lo, hi) => {
+      const w = el('div', 'adm-field');
+      w.appendChild(el('label', null, label));
+      const i = el('input'); i.type = 'number'; i.min = lo; i.max = hi; i.value = p.budget[key];
+      i.oninput = () => { p.budget[key] = Number(i.value); mark(); };
+      w.appendChild(i); bf.appendChild(w);
+    };
+    num('最大节点数', 'maxNodes', 1, 32);
+    num('并发', 'concurrency', 1, 16);
+    num('单节点步数', 'nodeMaxSteps', 1, 40);
+    num('总模型调用', 'maxModelCalls', 1, 500);
+    num('重试次数', 'maxRetries', 0, 5);
+    num('辩论调用上限', 'maxDebateCalls', 0, 100);
+    {
+      const w = el('div', 'adm-field');
+      w.appendChild(el('label', null, '超时（秒）'));
+      const i = el('input'); i.type = 'number'; i.min = 10; i.max = 3600; i.value = Math.round(p.budget.maxDurationMs / 1000);
+      i.oninput = () => { p.budget.maxDurationMs = Number(i.value) * 1000; mark(); };
+      w.appendChild(i); bf.appendChild(w);
+    }
+    bp.appendChild(bf);
+    box.appendChild(bp);
+
+    // 保存 / 重置
+    const actions = el('div', 'adm-inline');
+    const save = el('button', 'adm-btn-primary', '保存并应用');
+    save.onclick = async () => {
+      try { await api('/api/policy', { method: 'PUT', body: JSON.stringify(p) }); switchTab('policy'); }
+      catch (e) { alert(e.message); }
+    };
+    const reset = el('button', 'adm-btn-ghost', '恢复默认');
+    reset.onclick = async () => { if (confirm('恢复默认策略？所有开关关闭、预算重置。')) { await api('/api/policy/reset', { method: 'POST' }); switchTab('policy'); } };
+    actions.appendChild(save); actions.appendChild(reset);
+    box.appendChild(actions);
   }
 
   // ───────────────────────── 节点联邦 ─────────────────────────

@@ -21,7 +21,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
   const child = spawn(process.execPath, ['server.js'], {
-    cwd: __dirname,
+    cwd: path.resolve(__dirname, '..', '..'),
     env: { ...process.env, PORT: String(PORT), MOSS_CHAT_DATA: DATA },
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });

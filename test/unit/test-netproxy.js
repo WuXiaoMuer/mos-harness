@@ -3,7 +3,7 @@
 process.env.MOSS_CHAT_DATA = require('path').join(require('os').tmpdir(), 'moss-netproxy-test-' + Date.now());
 const http = require('http');
 const net = require('net');
-const N = require('./lib/netproxy');
+const N = require('../../lib/netproxy');
 
 let pass = 0, fail = 0;
 const t = (n, c, x) => { c ? pass++ : fail++; console.log((c ? '  ✓ ' : '  ✗ ') + n, c ? '' : (() => { try { return JSON.stringify(x).slice(0, 200); } catch { return String(x); } })()); };

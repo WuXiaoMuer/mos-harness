@@ -2,7 +2,7 @@
 /**
  * Gemini 协议适配测试（离线，不依赖网络）
  */
-const gem = require('./lib/gemini');
+const gem = require('../../lib/gemini');
 
 let pass = 0;
 let fail = 0;

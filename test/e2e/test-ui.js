@@ -1,4 +1,5 @@
 'use strict';
+require('./_gate')({ need: 'jsdom' });
 // 用 jsdom 验证前端脚本在真实 DOM 中能否正常加载与运行
 const { JSDOM } = require('jsdom');
 const http = require('http');

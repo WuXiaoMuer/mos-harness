@@ -1,4 +1,5 @@
 'use strict';
+require('./_gate')({ need: 'exe' });
 // 对已编译 exe 做端到端对话验证
 const BASE = process.argv[2] || 'http://127.0.0.1:9993';
 

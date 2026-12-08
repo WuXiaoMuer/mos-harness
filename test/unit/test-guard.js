@@ -2,7 +2,7 @@
 // Guard 安全护栏测试：注入检测 / 隔离 / 路径越界 / 命令 / URL / 预算
 process.env.MOSS_CHAT_DATA = require('path').join(require('os').tmpdir(), 'moss-guard-test-' + Date.now());
 require('fs').mkdirSync(process.env.MOSS_CHAT_DATA, { recursive: true });
-const G = require('./lib/guard');
+const G = require('../../lib/guard');
 
 let pass = 0, fail = 0;
 function t(name, cond, extra) {

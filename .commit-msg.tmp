@@ -1,0 +1,40 @@
+feat(policy): 执行策略开关化 + 多智能体辩论 + 测试重组
+
+把执行器的"代价旋钮"从写死常量改为可配置策略，理论与工程打通。
+
+lib/policy.js（新）：能力开关 + 预算的统一来源
+- 每个能力独立开关，默认关闭 = 行为与成本与以前完全一致
+- 理论对应：verify=Actor-Critic，debate=Multi-Agent Debate，
+  reflect=Reflexion，bestOf=Self-Consistency
+- 依赖约束：辩论/择优依赖校验；关校验会强制关闭它们
+- 范围裁剪：reviewers 1-7，budget 各项有上下限（0 是合法值）
+- degradeFor：预算紧张时按代价从高到低降级，而不是任务失败
+- costEstimate / describe：给前端展示每个开关的边际代价
+- diffFromDefaults：只持久化用户显式改动的部分
+
+lib/executor.js：读策略，新增辩论
+- 构造函数接受 policy，旧的扁平 deps.* 仍兼容
+- 预算全部从 policy.budget 取，支持请求级 policy 覆盖（不改全局）
+- setPolicy()：运行时切换，返回摘要与代价
+- _debate()：校验不通过时，reviewers 个评审用不同关注点独立复核，
+  再由裁判综合（或多数票）。可推翻单校验器的误判
+- 辩论单独计数，受 maxDebateCalls 约束，避免一个节点吃光预算
+- 预算不足时发 debate.skipped 并继续原流程
+
+server.js
+- GET/PUT /api/policy、POST /api/policy/reset
+- 策略持久化到 settings.executorPolicy，启动时恢复
+- /api/agent/run 接受请求级 policy
+
+public/admin.js：后台「执行策略」页
+- 每个开关旁边标注代价（+N 次/节点）与依赖
+- 预算编辑、辩论参数、未保存提示、保存/恢复默认
+
+测试重组
+- 25 个 test-*.js 从根目录移到 test/unit（14）+ test/e2e（12）
+- test/run.js：自动发现、--unit/--e2e/--all、偶发失败重试一次
+- test/e2e/_gate.js：需要真实模型/jsdom/打包产物的历史测试
+  在条件不满足时干净跳过而不是失败
+- 新增 test-policy（35 项）、test-debate（20 项）
+
+全量 607 项通过。

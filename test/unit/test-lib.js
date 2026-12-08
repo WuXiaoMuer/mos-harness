@@ -21,7 +21,7 @@ const ck = (name, cond, extra = '') => {
 
 (async () => {
   console.log('\n【context】token 估算与裁切');
-  const ctx = require('./lib/context');
+  const ctx = require('../../lib/context');
   ck('英文估算合理', ctx.estTokens('hello world this is a test') > 3);
   ck('中文估算合理', ctx.estTokens('这是一段中文测试内容') >= 8, `=${ctx.estTokens('这是一段中文测试内容')}`);
   ck('空值返回 0', ctx.estTokens('') === 0 && ctx.estTokens(null) === 0);
@@ -39,7 +39,7 @@ const ck = (name, cond, extra = '') => {
   ck('未超预算时不裁切', ctx.fitContext(big.slice(0, 2), 99999).messages.length === 2);
 
   console.log('\n【memory】长期记忆');
-  const mem = require('./lib/memory');
+  const mem = require('../../lib/memory');
   const m1 = await mem.addMemory({ text: '用户偏好用中文回复', tags: ['偏好'] });
   const m2 = await mem.addMemory({ text: '项目代号是 Falcon', tags: ['项目'] });
   ck('添加记忆', !!m1.id && !!m2.id);
@@ -65,7 +65,7 @@ const ck = (name, cond, extra = '') => {
   ck('删除文档', (await mem.listDocuments()).length === 0);
 
   console.log('\n【stats】统计与参数');
-  const stats = require('./lib/stats');
+  const stats = require('../../lib/stats');
   ck('usage 归一化', JSON.stringify(stats.normalizeUsage({ prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 })) === JSON.stringify({ input: 10, output: 5, reasoning: 0, cached: 0, total: 15 }));
   const u2 = stats.normalizeUsage({ prompt_tokens: 100, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 60 }, completion_tokens_details: { reasoning_tokens: 30 } });
   ck('缓存与推理 token', u2.cached === 60 && u2.reasoning === 30);
@@ -86,7 +86,7 @@ const ck = (name, cond, extra = '') => {
   ck('参数钳制', pClamp.temperature === 2 && pClamp.top_p === 1);
 
   console.log('\n【docs】文档解析');
-  const docParser = require('./lib/docs');
+  const docParser = require('../../lib/docs');
   const md = docParser.parseDocument(Buffer.from('# 标题\n\n正文内容'), 'a.md');
   ck('markdown 解析', md.text.includes('标题') && md.type === 'text');
   const html = docParser.parseDocument(Buffer.from('<h1>Hi</h1><script>bad()</script><p>Body</p>'), 'a.html');
@@ -99,7 +99,7 @@ const ck = (name, cond, extra = '') => {
   }
 
   console.log('\n【tools】权限与工具');
-  const tools = require('./lib/tools');
+  const tools = require('../../lib/tools');
   const perms = await tools.loadPerms();
   ck('默认关闭总开关', perms.enabled === false);
 

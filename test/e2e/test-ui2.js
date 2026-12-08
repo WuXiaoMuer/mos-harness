@@ -1,4 +1,5 @@
 'use strict';
+require('./_gate')({ need: 'jsdom' });
 // v1.1 UI 层测试：在 jsdom 中加载真实前端，验证所有面板与组件
 const { JSDOM } = require('jsdom');
 const http = require('http');

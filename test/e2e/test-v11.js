@@ -1,4 +1,5 @@
 'use strict';
+require('./_gate')({ need: 'model' });
 // v1.1 新功能集成测试：轨迹/进度/回收站/常用词/设置/远程/文件/向量检索
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
 

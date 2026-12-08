@@ -14,7 +14,7 @@ const ck = (n, c, x = '') => {
 };
 
 // 从 server.js 里提取 sanitizeToolMessages（避免加载整个 server）
-const src = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8');
+const src = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf8');
 const start = src.indexOf('function sanitizeToolMessages');
 const end = src.indexOf('function buildOpenAIMessages');
 if (start < 0 || end < 0) {

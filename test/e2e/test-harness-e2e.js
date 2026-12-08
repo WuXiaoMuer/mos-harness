@@ -76,7 +76,7 @@ const ck = (n, c, x = '') => {
   );
 
   const proc = spawn('node', ['server.js'], {
-    cwd: __dirname,
+    cwd: path.resolve(__dirname, '..', '..'),
     env: { ...process.env, PORT: String(PORT), MOSS_CHAT_DATA: DATA, MOSS_CHAT_WORKSPACE: path.join(DATA, 'ws') },
     stdio: 'ignore',
   });

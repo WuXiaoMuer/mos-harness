@@ -1,4 +1,5 @@
 'use strict';
+require('./_gate')({ need: 'model' });
 // 端到端集成测试：新能力接入后的完整链路
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
 

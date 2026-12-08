@@ -34,6 +34,7 @@ const authlib = require('./lib/auth');
 const emblib = require('./lib/embeddings');
 const agentslib = require('./lib/agents');
 const fedlib = require('./lib/federation');
+const policylib = require('./lib/policy');
 let reindexJob = null;
 const { createHarness } = require('./lib/harness');
 const { callModel: harnessCallModel } = require('./lib/modelcall');
@@ -2458,6 +2459,7 @@ async function handleAgentRun(req, res, presetBody) {
       maxNodes: Number(body.maxNodes) || undefined,
       concurrency: Number(body.concurrency) || undefined,
       verify: body.verify !== false,
+      policy: body.policy || undefined,   // 请求级策略覆盖（不改全局）
       useMemory: body.useMemory !== false,
       autoApprove: body.autoApprove !== false,
       signal: controller.signal,
@@ -3031,6 +3033,8 @@ async function handleAgentResume(req, res) {
     }
   }
 
+
+
   // ───────── 节点联邦（本机管理端）─────────
   if (p === '/api/fed/status' && method === 'GET') {
     return sendJson(res, 200, { ok: true, ...(await fedlib.status()) });
@@ -3168,6 +3172,30 @@ async function handleAgentResume(req, res) {
   }
   if (p === '/api/settings/reset' && method === 'POST') {
     return sendJson(res, 200, { ok: true, settings: await settingslib.reset() });
+  }
+
+  // ───────── 执行策略：能力开关 + 代价预算 ─────────
+  if (p === '/api/policy' && method === 'GET') {
+    const cur = EXECUTOR.policy;
+    return sendJson(res, 200, {
+      ok: true,
+      policy: cur,
+      defaults: policylib.DEFAULTS,
+      summary: policylib.describe(cur),
+      cost: policylib.costEstimate(cur),
+    });
+  }
+  if (p === '/api/policy' && method === 'PUT') {
+    const body = await readBody(req);
+    EXECUTOR.setPolicy(body);
+    // 持久化差异，重启后恢复
+    await settingslib.update({ executorPolicy: policylib.diffFromDefaults(EXECUTOR.policy) });
+    return sendJson(res, 200, { ok: true, policy: EXECUTOR.policy, summary: policylib.describe(EXECUTOR.policy), cost: policylib.costEstimate(EXECUTOR.policy) });
+  }
+  if (p === '/api/policy/reset' && method === 'POST') {
+    EXECUTOR.setPolicy({});
+    await settingslib.update({ executorPolicy: {} });
+    return sendJson(res, 200, { ok: true, policy: EXECUTOR.policy, summary: policylib.describe(EXECUTOR.policy), cost: policylib.costEstimate(EXECUTOR.policy) });
   }
   // 发布信息：是否为无内置模型的发布版 + 变现配置（给前端渲染引导/赞助/广告位）
   if (p === '/api/release' && method === 'GET') {
@@ -4282,6 +4310,11 @@ process.on('unhandledRejection', (err) => {
 (async () => {
   await fsp.mkdir(CHAT_DIR, { recursive: true });
   await loadConfigs();
+  // 恢复上次的执行策略（能力开关 + 预算）
+  try {
+    const s = await settingslib.load();
+    if (s.executorPolicy && Object.keys(s.executorPolicy).length) EXECUTOR.setPolicy(s.executorPolicy);
+  } catch { /* 策略恢复失败用默认值 */ }
 
   // 端口占用：友好提示而不是崩溃
   server.on('error', (err) => {

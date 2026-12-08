@@ -22,7 +22,7 @@ const put = (p, body, tok) => j(p, { method: 'PUT', body: JSON.stringify(body) }
 const del = (p, tok) => j(p, { method: 'DELETE' }, tok);
 
 (async () => {
-  const child = spawn(process.execPath, ['server.js'], { cwd: __dirname, env: { ...process.env, PORT: String(PORT), MOSS_CHAT_DATA: DATA }, stdio: 'ignore', windowsHide: true });
+  const child = spawn(process.execPath, ['server.js'], { cwd: path.resolve(__dirname, '..', '..'), env: { ...process.env, PORT: String(PORT), MOSS_CHAT_DATA: DATA }, stdio: 'ignore', windowsHide: true });
   for (let i = 0; i < 60; i++) { await sleep(250); try { const r = await fetch(B + '/api/release'); if (r.status) break; } catch {} }
   try {
     console.log('【1】单机模式：行为不变');
@@ -115,7 +115,7 @@ const del = (p, tok) => j(p, { method: 'DELETE' }, tok);
     fs.writeFileSync(qf, JSON.stringify({ [aliceId]: { day: new Date().toISOString().slice(0, 10), tokens: 999999, calls: 0 } }));
     // 进程内有缓存，重启进程让它读到
     child.kill(); await sleep(600);
-    const child2 = spawn(process.execPath, ['server.js'], { cwd: __dirname, env: { ...process.env, PORT: String(PORT), MOSS_CHAT_DATA: DATA }, stdio: 'ignore', windowsHide: true });
+    const child2 = spawn(process.execPath, ['server.js'], { cwd: path.resolve(__dirname, '..', '..'), env: { ...process.env, PORT: String(PORT), MOSS_CHAT_DATA: DATA }, stdio: 'ignore', windowsHide: true });
     for (let i = 0; i < 60; i++) { await sleep(250); try { const r2 = await fetch(B + '/api/release'); if (r2.status) break; } catch {} }
     try {
       const relogin = await post('/api/auth/login', { username: 'alice', password: 'alicepass1' });

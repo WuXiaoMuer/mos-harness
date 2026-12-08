@@ -2,7 +2,7 @@
 // Auth 账户体系测试：启用/注册/登录/角色/配额/Token/限流/归属
 process.env.MOSS_CHAT_DATA = require('path').join(require('os').tmpdir(), 'moss-auth-test-' + Date.now());
 require('fs').mkdirSync(process.env.MOSS_CHAT_DATA, { recursive: true });
-const A = require('./lib/auth');
+const A = require('../../lib/auth');
 
 let pass = 0, fail = 0;
 function t(name, cond, extra) {
