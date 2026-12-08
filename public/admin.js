@@ -91,6 +91,7 @@
           <a data-tab="agents">Agent 预设</a>
           <a data-tab="embeddings">向量模型</a>
           <a data-tab="nodes">节点联邦</a>
+          <a data-tab="proxy">网络代理</a>
         </nav>
         <div class="adm-side-foot">
           <span class="adm-user" id="admUser"></span>
@@ -109,13 +110,13 @@
   }
   function close() { if (root) { root.remove(); root = null; } if (location.hash === '#admin') history.replaceState(null, '', location.pathname); }
 
-  function switchTab(t) {
+  function switchTab(t, force) {
     tab = t;
     root.querySelectorAll('.adm-nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === t));
     const page = root.querySelector('#admPage');
     page.innerHTML = '';
-    const render = { overview: renderOverview, data: renderData, accounts: renderAccounts, security: renderSecurity, agents: renderAgents, embeddings: renderEmbeddings, nodes: renderNodes }[t];
-    render(page).catch((e) => page.appendChild(el('div', 'adm-err', '加载失败：' + e.message)));
+    const render = { overview: renderOverview, data: renderData, accounts: renderAccounts, security: renderSecurity, agents: renderAgents, embeddings: renderEmbeddings, nodes: renderNodes, proxy: renderProxy }[t];
+    render(page, force).catch((e) => page.appendChild(el('div', 'adm-err', '加载失败：' + e.message)));
   }
 
   async function loadUser() {
@@ -887,6 +888,57 @@
     }
     pre.appendChild(pr);
     box.appendChild(pre);
+  }
+
+  // ───────────────────────── 网络代理 ─────────────────────────
+  async function renderProxy(box, force) {
+    box.appendChild(el('h3', null, '网络代理'));
+    box.appendChild(el('p', 'adm-p', '某些模型（如 Gemini）对出口地区有要求，需要经由代理访问。MOS 只认一个 HTTP 代理地址（环境变量 MOSS_CHAT_PROXY），不关心代理后面是什么软件，也不会去操作它。'));
+
+    const panel = el('div', 'adm-panel');
+    panel.appendChild(el('div', 'adm-k', '当前状态'));
+    const row = el('div', 'adm-inline');
+    row.appendChild(el('span', 'adm-sub', '检测中…'));
+    panel.appendChild(row);
+    const detail = el('div', 'adm-m');
+    panel.appendChild(detail);
+    const refresh = el('button', 'adm-btn-ghost', '重新检测');
+    refresh.style.marginTop = '10px';
+    refresh.onclick = () => switchTab('proxy', true);
+    panel.appendChild(refresh);
+    box.appendChild(panel);
+
+    const help = el('div', 'adm-panel');
+    help.appendChild(el('div', 'adm-k', '如何配置'));
+    help.appendChild(el('p', 'adm-p', '在 MOS 目录下的 .env 文件里加入一行（任意标准 HTTP 代理地址均可，支持带认证）：'));
+    help.appendChild(el('pre', 'adm-code', '# 不带认证\nMOSS_CHAT_PROXY=http://127.0.0.1:7890\n\n# 带认证\nMOSS_CHAT_PROXY=http://user:pass@host:port'));
+    help.appendChild(el('p', 'adm-p', '修改后重启 MOS 生效。留空或不配置 = 直连。'));
+    box.appendChild(help);
+
+    let st;
+    try { st = await api('/api/netproxy/status' + (force ? '?force=1' : '')); }
+    catch (e) { row.innerHTML = ''; row.appendChild(el('span', 'adm-err', '读取失败：' + e.message)); return; }
+
+    row.innerHTML = '';
+    if (!st.enabled) {
+      row.appendChild(el('span', 'adm-level adm-level-none', '未配置'));
+      row.appendChild(el('span', 'adm-sub', '当前为直连。需要走代理的模型可能无法访问。'));
+      detail.textContent = '在 .env 中设置 MOSS_CHAT_PROXY 后重启。';
+      return;
+    }
+    if (st.ok) {
+      row.appendChild(el('span', 'adm-level adm-level-low', '可用'));
+      row.appendChild(el('span', 'adm-sub', `${st.proxy} · ${st.latencyMs} ms`));
+      detail.textContent = st.region
+        ? `出口地区：${st.region}${st.egress?.ip ? ' · IP ' + st.egress.ip : ''}${st.egress?.org ? ' · ' + st.egress.org : ''}`
+        : '出口地区：未能获取（不影响使用）';
+      if (st.cached) detail.textContent += ' · 60 秒内的缓存结果';
+    } else {
+      row.appendChild(el('span', 'adm-level adm-level-critical', '不可用'));
+      row.appendChild(el('span', 'adm-sub', st.proxy || ''));
+      const d = st.diagnosis;
+      detail.textContent = d ? d.message : ('错误：' + (st.error || '未知'));
+    }
   }
 
   // ───────────────────────── 节点联邦 ─────────────────────────

@@ -32,7 +32,7 @@ function connect(url, tries = 6) { return new Promise((resolve, reject) => { con
 
   t('后台打开', await ev(`!!document.querySelector('.adm-root')`));
   t('品牌标识', (await ev(`document.querySelector('.adm-brand')?.textContent`)).includes('ADMIN'));
-  t('7 个导航', (await ev(`document.querySelectorAll('.adm-nav a').length`)) === 7);
+  t('8 个导航', (await ev(`document.querySelectorAll('.adm-nav a').length`)) === 8);
   const cards = await ev(`document.querySelectorAll('.adm-grid .adm-card').length`);
   t('概览有统计卡片', cards >= 6, cards);
   const cardText = await ev(`[...document.querySelectorAll('.adm-card .adm-k')].map(e=>e.textContent).join(',')`);
@@ -72,6 +72,11 @@ function connect(url, tries = 6) { return new Promise((resolve, reject) => { con
   const emText = await ev(`document.querySelector('#admPage')?.textContent || ''`);
   t('向量模型页', /向量模型/.test(emText) && /嵌入源/.test(emText) && /Ollama/.test(emText), emText.slice(0, 120));
   t('未启用时提示', /未启用/.test(emText));
+
+  await clickTab('proxy');
+  const pxText = await ev(`document.querySelector('#admPage')?.textContent || ''`);
+  t('网络代理页', /网络代理/.test(pxText) && /MOSS_CHAT_PROXY/.test(pxText), pxText.slice(0, 100));
+  t('代理状态已渲染', /可用|未配置|不可用/.test(pxText));
 
   await clickTab('nodes');
   const ndText = await ev(`document.querySelector('#admPage')?.textContent || ''`);

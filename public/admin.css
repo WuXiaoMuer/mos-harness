@@ -280,3 +280,10 @@
 .adm-form input[type='checkbox'] { width: auto; }
 .adm-root .adm-field > .adm-inline, .adm-mask .adm-field > .adm-inline { gap: 8px; }
 .adm-field select { min-width: 0; }
+
+.adm-code {
+  font-family: var(--a-mono); font-size: 12px; line-height: 1.7;
+  padding: 12px 14px; margin: 8px 0;
+  background: var(--a-bg); border: 1px solid var(--line); border-radius: 2px;
+  color: var(--a-text2); overflow-x: auto; white-space: pre;
+}

@@ -1363,6 +1363,118 @@ const chatFile = (id) => path.join(CHAT_DIR, `${id}.json`);
 const TRASH_DIR = path.join(DATA_DIR, 'trash');
 const trashFile = (id) => path.join(TRASH_DIR, `${id}.json`);
 
+// ───────────────────────── 数据归属（多用户隔离）─────────────────────────
+// 规则：
+//   单机模式（req.authMode==='single' 或无 req.user）：不做任何过滤，行为与以前完全一致
+//   多用户模式：
+//     - admin/owner 可见全部
+//     - member 只见自己的；没有 ownerId 的旧数据视为「公共」，所有人可见（只读）
+//   写操作：member 只能改自己的；公共数据只有 admin 能改
+const LOCAL_OWNER = 'u_local';
+
+/** 当前请求的用户 id；单机模式返回 u_local */
+function uidOf(req) {
+  return req?.user?.id || LOCAL_OWNER;
+}
+/** 是否需要按用户隔离 */
+function isolateOn(req) {
+  return req?.authMode === 'multi' && !!req?.user && !authlib.isAdmin(req.user);
+}
+/** 资源是否对该用户可见 */
+function canSee(req, resource) {
+  if (!isolateOn(req)) return true;
+  if (!resource) return false;
+  if (!resource.ownerId) return true; // 旧数据/公共
+  return resource.ownerId === uidOf(req);
+}
+/** 资源是否对该用户可写 */
+function canWrite(req, resource) {
+  if (!isolateOn(req)) return true;
+  if (!resource) return false;
+  if (!resource.ownerId) return false; // 公共数据 member 只读
+  return resource.ownerId === uidOf(req);
+}
+/** 给新建资源打上归属；单机模式不打标（保持数据干净，迁移成本为零） */
+function stampOwner(req, obj) {
+  if (req?.authMode === 'multi' && req?.user) obj.ownerId = req.user.id;
+  return obj;
+}
+
+// ───────────────────────── 配额执行 ─────────────────────────
+// 用户配额在 /api/users 里配置（dailyTokens / dailyModelCalls / maxChats / maxKbDocs）。
+// 这里是唯一真正执行它的地方。单机模式 / admin 不受限。
+// 每日计数存在 data/quota-usage.json：{ [userId]: { day, tokens, calls } }
+const QUOTA_FILE = () => path.join(DATA_DIR, 'quota-usage.json');
+let quotaUsage = null;
+let quotaSaveTimer = null;
+
+async function loadQuotaUsage() {
+  if (quotaUsage) return quotaUsage;
+  quotaUsage = await readJson(QUOTA_FILE(), {}).catch(() => ({}));
+  return quotaUsage;
+}
+function scheduleQuotaSave() {
+  if (quotaSaveTimer) return;
+  quotaSaveTimer = setTimeout(async () => {
+    quotaSaveTimer = null;
+    try { await writeJson(QUOTA_FILE(), quotaUsage, { pretty: false }); } catch {}
+  }, 500);
+}
+function todayKey() { return new Date().toISOString().slice(0, 10); }
+
+/**
+ * 检查某类配额。
+ * @param {'maxChats'|'maxKbDocs'} kind 资源上限类
+ * @param {'add'|'check'} mode add=准备新增一个
+ */
+async function checkQuota(req, kind, mode = 'check') {
+  if (!isolateOn(req)) return { ok: true, unlimited: true };
+  const q = req.user?.quota || {};
+  const limit = q[kind];
+  if (limit == null) return { ok: true, unlimited: true };   // null = 不限
+  let used = 0;
+  if (kind === 'maxChats') used = (await listChats(req)).filter((c) => c.ownerId === uidOf(req)).length;
+  else if (kind === 'maxKbDocs') used = (await memlib.listDocuments(uidOf(req))).filter((d) => d.ownerId === uidOf(req)).length;
+  const projected = mode === 'add' ? used + 1 : used;
+  if (projected > Number(limit)) {
+    return { ok: false, status: 429, error: `已达到配额上限（${kind === 'maxChats' ? '会话数' : '知识库文档数'} ${limit}）` };
+  }
+  return { ok: true, used, limit: Number(limit) };
+}
+
+/**
+ * 消耗每日 token / 调用配额。在模型调用返回 usage 后调用。
+ * @returns {{ok:boolean, error?:string}}
+ */
+async function consumeQuota(req, { tokens = 0, calls = 0 } = {}) {
+  if (!isolateOn(req)) return { ok: true };
+  const q = req.user?.quota || {};
+  const u = await loadQuotaUsage();
+  const id = uidOf(req);
+  const today = todayKey();
+  if (!u[id] || u[id].day !== today) u[id] = { day: today, tokens: 0, calls: 0 };
+  u[id].tokens += tokens;
+  u[id].calls += calls;
+  scheduleQuotaSave();
+  if (q.dailyTokens != null && u[id].tokens > Number(q.dailyTokens)) {
+    return { ok: false, error: `已达到今日 token 配额（${q.dailyTokens}）` };
+  }
+  if (q.dailyModelCalls != null && u[id].calls > Number(q.dailyModelCalls)) {
+    return { ok: false, error: `已达到今日模型调用配额（${q.dailyModelCalls}）` };
+  }
+  return { ok: true, usage: { ...u[id] } };
+}
+
+/** 当前用户的配额用量（给前端显示） */
+async function quotaStatus(req) {
+  if (!isolateOn(req)) return { unlimited: true };
+  const u = await loadQuotaUsage();
+  const id = uidOf(req);
+  const today = todayKey();
+  const cur = u[id] && u[id].day === today ? u[id] : { tokens: 0, calls: 0 };
+  return { quota: req.user?.quota || {}, today: cur };
+}
+
 function chatMeta(c) {
   // 未读标记：最后一条是助手消息且用户还没查看
   const msgs = c.messages || [];
@@ -1384,10 +1496,11 @@ function chatMeta(c) {
     model,
     pinned: !!c.pinned,
     unread: !!c.unread && last?.role === 'assistant',
+    ownerId: c.ownerId || null,
   };
 }
 
-async function listChats() {
+async function listChats(req) {
   await fsp.mkdir(CHAT_DIR, { recursive: true });
   const files = (await fsp.readdir(CHAT_DIR)).filter((f) => f.endsWith('.json'));
   const out = [];
@@ -1410,7 +1523,7 @@ async function listChats() {
         return meta;
       })
     );
-    for (const m of metas) if (m) out.push(m);
+    for (const m of metas) if (m && canSee(req, m)) out.push(m);
   }
   // 已删除/移入回收站的文件不再占缓存
   for (const key of chatMetaCache.keys()) if (!alive.has(key)) chatMetaCache.delete(key);
@@ -1446,6 +1559,7 @@ async function listTrash() {
       deletedAt: c.deletedAt,
       count: (c.messages || []).length,
       preview: (c.messages || []).find((m) => m.role === 'user')?.content?.slice(0, 60) || '',
+      ownerId: c.ownerId || null,
     });
   }
   out.sort((a, b) => String(b.deletedAt).localeCompare(String(a.deletedAt)));
@@ -1688,7 +1802,7 @@ async function handleApi(req, res, url) {
     }
   }
   if (p === '/api/auth/me' && method === 'GET') {
-    return sendJson(res, 200, { ok: true, user: req.user, mode: req.authMode });
+    return sendJson(res, 200, { ok: true, user: req.user, mode: req.authMode, quota: await quotaStatus(req) });
   }
   if (p === '/api/auth/password' && method === 'POST') {
     const body = await readBody(req);
@@ -1961,36 +2075,47 @@ async function handleApi(req, res, url) {
 
   // 会话列表
   if (p === '/api/chats' && method === 'GET') {
-    return sendJson(res, 200, { ok: true, chats: await listChats() });
+    return sendJson(res, 200, { ok: true, chats: await listChats(req) });
   }
 
   if (p === '/api/chats' && method === 'POST') {
+    const quota = await checkQuota(req, 'maxChats', 'add');
+    if (!quota.ok) return sendJson(res, quota.status || 429, { ok: false, error: quota.error });
     const st = await loadConfigs();
     const now = new Date().toISOString();
-    const chat = {
+    const chat = stampOwner(req, {
       id: uid('chat_'),
       title: '新对话',
       configId: st.activeId,
       messages: [],
       createdAt: now,
       updatedAt: now,
-    };
+    });
     await writeJson(chatFile(chat.id), chat, { pretty: false });
     return sendJson(res, 200, { ok: true, chat });
+  }
+
+  /** 读取会话并校验归属；不可见时返回 { err } */
+  async function loadOwnedChat(req, id) {
+    const c = await readJson(chatFile(id), null);
+    if (!c) return { err: 404, msg: '会话不存在' };
+    if (!canSee(req, c)) return { err: 403, msg: '无权访问该会话' };
+    return { c };
   }
 
   const mChat = /^\/api\/chats\/([A-Za-z0-9_]+)$/.exec(p);
   if (mChat) {
     const id = mChat[1];
     if (method === 'GET') {
-      const c = await readJson(chatFile(id), null);
-      if (!c) return sendJson(res, 404, { ok: false, error: '会话不存在' });
+      const { c, err, msg } = await loadOwnedChat(req, id);
+      if (err) return sendJson(res, err, { ok: false, error: msg });
       return sendJson(res, 200, { ok: true, chat: c });
     }
     if (method === 'PATCH') {
+      const { c, err, msg } = await loadOwnedChat(req, id);
+      if (err) return sendJson(res, err, { ok: false, error: msg });
+      if (!canWrite(req, c)) return sendJson(res, 403, { ok: false, error: '无权修改该会话' });
       const body = await readBody(req);
-      const c = await readJson(chatFile(id), null);
-      if (!c) return sendJson(res, 404, { ok: false, error: '会话不存在' });
       if (typeof body.title === 'string') c.title = body.title.slice(0, 120);
       if (typeof body.configId === 'string') c.configId = body.configId;
       if (typeof body.pinned === 'boolean') c.pinned = body.pinned;
@@ -2000,6 +2125,9 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { ok: true, chat: c });
     }
     if (method === 'DELETE') {
+      const { c, err, msg } = await loadOwnedChat(req, id);
+      if (err) return sendJson(res, err, { ok: false, error: msg });
+      if (!canWrite(req, c)) return sendJson(res, 403, { ok: false, error: '无权删除该会话' });
       // 软删除：移入回收站
       const hard = url.searchParams.get('hard') === '1';
       if (hard) {
@@ -2014,9 +2142,11 @@ async function handleApi(req, res, url) {
 
   // ───────── 回收站 ─────────
   if (p === '/api/trash' && method === 'GET') {
-    return sendJson(res, 200, { ok: true, items: await listTrash() });
+    const items = await listTrash();
+    return sendJson(res, 200, { ok: true, items: items.filter((i) => canSee(req, i)) });
   }
   if (p === '/api/trash/clear' && method === 'POST') {
+    if (isolateOn(req)) return sendJson(res, 403, { ok: false, error: '只有管理员可以清空回收站' });
     await fsp.mkdir(TRASH_DIR, { recursive: true });
     const files = (await fsp.readdir(TRASH_DIR)).filter((f) => f.endsWith('.json'));
     for (const f of files) await fsp.rm(path.join(TRASH_DIR, f), { force: true });
@@ -2026,6 +2156,8 @@ async function handleApi(req, res, url) {
   if (mTrash) {
     const id = mTrash[1];
     if (mTrash[2] === '/restore' && method === 'POST') {
+      const tr = await readJson(trashFile(id), null);
+      if (tr && !canWrite(req, tr)) return sendJson(res, 403, { ok: false, error: '无权恢复该会话' });
       const c = await restoreChat(id);
       if (!c) return sendJson(res, 404, { ok: false, error: '回收站中没有该会话' });
       return sendJson(res, 200, { ok: true, chat: c });
@@ -2757,27 +2889,35 @@ async function handleAgentResume(req, res) {
   }
 
   // ───────── 知识库 ─────────
+  // 知识库：多用户下 member 只见自己的 + 公共；单机 / admin 见全部
+  const kbOwner = isolateOn(req) ? uidOf(req) : null;
   if (p === '/api/kb' && method === 'GET') {
-    return sendJson(res, 200, { ok: true, docs: await memlib.listDocuments() });
+    return sendJson(res, 200, { ok: true, docs: await memlib.listDocuments(kbOwner) });
   }
   if (p === '/api/kb' && method === 'POST') {
     const body = await readBody(req);
     try {
       if (!body.text || !String(body.text).trim()) throw new Error('内容为空');
-      const doc = await memlib.addDocument({ name: body.name || '未命名', text: body.text, type: body.type || 'text' });
+      const quota = await checkQuota(req, 'maxKbDocs', 'add');
+      if (!quota.ok) return sendJson(res, quota.status || 403, { ok: false, error: quota.error });
+      const doc = await memlib.addDocument({ name: body.name || '未命名', text: body.text, type: body.type || 'text', ownerId: isolateOn(req) ? uidOf(req) : null });
       return sendJson(res, 200, { ok: true, doc });
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: e.message });
+      return sendJson(res, e.status || 400, { ok: false, error: e.message });
     }
   }
   const mKb = /^\/api\/kb\/([A-Za-z0-9_]+)$/.exec(p);
   if (mKb && method === 'DELETE') {
-    const ok = await memlib.deleteDocument(mKb[1]);
-    return sendJson(res, 200, { ok });
+    try {
+      const ok = await memlib.deleteDocument(mKb[1], kbOwner);
+      return sendJson(res, 200, { ok });
+    } catch (e) {
+      return sendJson(res, e.status || 400, { ok: false, error: e.message });
+    }
   }
   if (p === '/api/kb/search' && method === 'POST') {
     const body = await readBody(req);
-    const hits = await memlib.searchKB(body.query || '', Number(body.limit) || 5, { embedFn: await emblib.activeEmbedFn() });
+    const hits = await memlib.searchKB(body.query || '', Number(body.limit) || 5, { embedFn: await emblib.activeEmbedFn(), ownerId: kbOwner });
     return sendJson(res, 200, { ok: true, hits });
   }
 
@@ -2989,7 +3129,9 @@ async function handleAgentResume(req, res) {
       const parsed = docslib.parseDocument(buf, name);
       let doc = null;
       if (toKB) {
-        doc = await memlib.addDocument({ name, text: parsed.text, type: parsed.type });
+        const quota = await checkQuota(req, 'maxKbDocs', 'add');
+        if (!quota.ok) return sendJson(res, quota.status || 403, { ok: false, error: quota.error });
+        doc = await memlib.addDocument({ name, text: parsed.text, type: parsed.type, ownerId: isolateOn(req) ? uidOf(req) : null });
       }
       return sendJson(res, 200, {
         ok: true,
@@ -3309,6 +3451,7 @@ async function handleChatStream(req, res) {
 
   const chat = await readJson(chatFile(body.chatId), null);
   if (!chat) return sendJson(res, 404, { ok: false, error: '会话不存在' });
+  if (!canWrite(req, chat)) return sendJson(res, 403, { ok: false, error: '无权在该会话中发送消息' });
 
   let text = String(body.text ?? '');
   const images = Array.isArray(body.images) ? body.images.filter((x) => typeof x === 'string') : [];
@@ -3506,6 +3649,7 @@ async function handleChatStream(req, res) {
           vecWeight: retr.vecWeight,
           embedFn,
           docIds: Array.isArray(agentPreset?.kbDocs) && agentPreset.kbDocs.length ? agentPreset.kbDocs : undefined,
+          ownerId: isolateOn(req) ? uidOf(req) : null,
         });
         if (hits.length) {
           const kbText = hits.map((h, i) => `[${i + 1}] (${h.docName}) ${h.text}`).join('\n\n');
@@ -3634,6 +3778,15 @@ async function handleChatStream(req, res) {
       onUsage: (u) => {
         usage = u;
         emit({ type: 'usage', usage: u });
+        // 配额：每次拿到 usage 就累计；超限则中止本次生成
+        const toks = (u?.prompt_tokens || 0) + (u?.completion_tokens || 0);
+        consumeQuota(req, { tokens: toks, calls: 1 }).then((r) => {
+          if (!r.ok) {
+            emit({ type: 'quota_exceeded', error: r.error });
+            emit({ type: 'error', error: r.error });
+            controller.abort();
+          }
+        }).catch(() => {});
       },
       onToolCalls: (tc) => {
         // 流式 tool_calls 是分片下发的：首片带 id/name，后续片只有 index+arguments
@@ -3678,6 +3831,20 @@ async function handleChatStream(req, res) {
       const MAX_SWITCH = 3;
 
       for (let attempt = 0; ; attempt++) {
+        // 配额预检：今日 token / 调用已超限则直接拒绝，不再发请求
+        {
+          const pre = await quotaStatus(req);
+          if (!pre.unlimited) {
+            const q = pre.quota;
+            if ((q.dailyTokens != null && pre.today.tokens >= Number(q.dailyTokens)) ||
+                (q.dailyModelCalls != null && pre.today.calls >= Number(q.dailyModelCalls))) {
+              const msg = '已达到今日使用配额，请明天再试或联系管理员调整';
+              emit({ type: 'quota_exceeded', error: msg, usage: pre.today });
+              emit({ type: 'error', error: msg });
+              throw Object.assign(new Error(msg), { code: 'EQUOTA' });
+            }
+          }
+        }
         try {
           await PROTOCOLS[activeCfg.protocol](activeEffective, sendHistory, controller.signal, handlers);
           if (attempt > 0) {
@@ -3692,6 +3859,8 @@ async function handleChatStream(req, res) {
           break; // 成功
         } catch (err) {
           if (clientGone) throw err;
+          // 配额超限是用户级限制，不换模型重试
+          if (err?.code === 'EQUOTA') throw err;
 
           const info = retrylib.classify(err);
           const canSwitch = info.switchable && attempt < MAX_SWITCH;
