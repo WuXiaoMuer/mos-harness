@@ -69,17 +69,11 @@ jobs:
           python3 build/make_icons.py
 
       - name: 交叉编译 ${{ matrix.target }}
+        # Windows 专属元数据（--windows-icon 等）只允许在 Windows 主机上使用，
+        # CI 在 ubuntu 上交叉编译，故不传；本地 Windows 构建走 build/build.js 会带图标。
         run: |
           chmod +x dist 2>/dev/null || mkdir -p dist
-          ARGS="build --compile --minify --target=${{ matrix.target }} --outfile dist/${{ matrix.artifact }}"
-          if [[ "${{ matrix.target }}" == bun-windows-* ]]; then
-            ARGS="$ARGS --windows-icon=build/icons/icon.ico"
-            ARGS="$ARGS --windows-title=MOS 魔思"
-            ARGS="$ARGS --windows-description=最强 Harness 系统"
-            ARGS="$ARGS --windows-publisher=MOS 魔思"
-            ARGS="$ARGS --windows-hide-console"
-          fi
-          bun $ARGS server.js
+          bun build --compile --minify --target=${{ matrix.target }} --outfile dist/${{ matrix.artifact }} server.js
           ls -lh dist/
 
       - name: 上传产物
