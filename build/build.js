@@ -72,8 +72,9 @@ function build(target) {
   const outfile = path.join(DIST, TARGETS[target]);
   const args = ['build', '--compile', '--minify', '--target=' + target, '--outfile', outfile];
 
-  // Windows 专属元数据
-  if (target.startsWith('bun-windows')) {
+  // Windows 专属元数据：bun 只允许在 Windows 主机上设置这些，
+  // 交叉编译（如 CI 的 ubuntu → windows）时跳过，exe 仍可正常运行
+  if (target.startsWith('bun-windows') && process.platform === 'win32') {
     const ico = path.join(ICONS, 'icon.ico');
     if (fs.existsSync(ico)) args.push('--windows-icon=' + ico);
     args.push('--windows-title=' + APP_NAME);
@@ -81,6 +82,8 @@ function build(target) {
     args.push('--windows-description=本地任务图智能体执行器');
     args.push('--windows-version=' + VERSION + '.0');
     args.push('--windows-hide-console');
+  } else if (target.startsWith('bun-windows')) {
+    console.log('  (cross-compiling to windows: skipping icon/metadata)');
   }
 
   args.push(path.join(ROOT, 'server.js'));
