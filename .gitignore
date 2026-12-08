@@ -64,3 +64,5 @@ build/probe-*.js
 build/dbg-*.js
 
 build/test-lab*.js
+
+.commit-msg.tmp
