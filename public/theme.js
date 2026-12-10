@@ -196,7 +196,7 @@
   function syncServer() {
     clearTimeout(syncTimer);
     syncTimer = setTimeout(() => {
-      fetch('/api/settings', {
+      (window.authFetch || fetch)('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -221,7 +221,7 @@
   async function saveUi(patch) {
     applyUiValues(patch);
     try {
-      const r = await fetch('/api/settings', {
+      const r = await (window.authFetch || fetch)('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ui: patch }),

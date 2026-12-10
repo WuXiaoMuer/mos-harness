@@ -219,7 +219,7 @@
     acts.appendChild(
       mkBtn('external', '用系统程序打开', async () => {
         try {
-          await fetch('/api/file/open', {
+          await (window.authFetch || fetch)('/api/file/open', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ path, mode: 'open' }),
@@ -230,7 +230,7 @@
     acts.appendChild(
       mkBtn('locate', '在文件管理器中定位', async () => {
         try {
-          await fetch('/api/file/open', {
+          await (window.authFetch || fetch)('/api/file/open', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ path, mode: 'reveal' }),
@@ -348,7 +348,7 @@
 
     let data;
     try {
-      const r = await fetch('/api/file/read', {
+      const r = await (window.authFetch || fetch)('/api/file/read', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path: filePath, maxBytes: 2000000 }),
@@ -404,14 +404,14 @@
       a.remove();
     });
     tool('📁 定位', '在文件管理器中定位', async () => {
-      await fetch('/api/file/open', {
+      await (window.authFetch || fetch)('/api/file/open', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path: filePath, mode: 'reveal' }),
       }).catch(() => {});
       flash(bar, '已定位');
     });
     tool('↗ 打开', '用系统程序打开', async () => {
-      await fetch('/api/file/open', {
+      await (window.authFetch || fetch)('/api/file/open', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path: filePath, mode: 'open' }),
       }).catch(() => {});
@@ -558,7 +558,7 @@
 
   async function loadPhrases() {
     try {
-      const r = await fetch('/api/phrases');
+      const r = await (window.authFetch || fetch)('/api/phrases');
       const j = await r.json();
       phrases = j.phrases || [];
     } catch {
@@ -592,7 +592,7 @@
   }
 
   async function savePhrases(list) {
-    const r = await fetch('/api/phrases', {
+    const r = await (window.authFetch || fetch)('/api/phrases', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ phrases: list }),

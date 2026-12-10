@@ -16,7 +16,7 @@
 
   async function load() {
     try {
-      const r = await fetch('/api/release');
+      const r = await (window.authFetch || fetch)('/api/release');
       const j = await r.json();
       if (j.ok) info = j;
     } catch {}

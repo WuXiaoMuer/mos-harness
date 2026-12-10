@@ -278,6 +278,8 @@
 <!-- 上传输入 -->
 <input type="file" id="docInput" accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.html,.json,.log,.py,.js,.ts" multiple hidden />
 
+<!-- 鉴权 fetch：必须在其它脚本之前加载，供全局替换裸 fetch 使用 -->
+<script src="/authfetch.js?v=22"></script>
 <script src="/icons.js?v=22"></script>
 <script src="/markdown.js?v=22"></script>
 <script src="/ui.js?v=22"></script>

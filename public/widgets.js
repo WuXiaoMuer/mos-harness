@@ -45,7 +45,7 @@
 
   async function loadPermLevel() {
     try {
-      const r = await fetch('/api/permissions');
+      const r = await (window.authFetch || fetch)('/api/permissions');
       const j = await r.json();
       const p = j.permissions || {};
       if (!p.enabled) return 'readonly';
@@ -62,7 +62,7 @@
     if (!lv) return;
     currentLevel = id;
     try {
-      await fetch('/api/permissions', {
+      await (window.authFetch || fetch)('/api/permissions', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(lv.apply),

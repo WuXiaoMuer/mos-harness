@@ -22,24 +22,16 @@ const state = {
 
 // ───────────────────────── API ─────────────────────────
 async function api(method, url, body) {
+  // 统一走 authFetch：自动带 token、401 时弹登录并重试一次。
+  // 之前这里手写了一份重试逻辑，但其它十几处裸 fetch 没带 token，
+  // 多用户模式下必然 401（/api/agents、/api/settings、/api/phrases 等）。
+  const f = window.authFetch || fetch;
   const opt = { method, headers: {} };
-  const tok = localStorage.getItem('moss-token');
-  if (tok) opt.headers.authorization = 'Bearer ' + tok;
   if (body !== undefined) {
     opt.headers['Content-Type'] = 'application/json';
     opt.body = JSON.stringify(body);
   }
-  const r = await fetch(url, opt);
-  if (r.status === 401 && url.startsWith('/api/') && !url.startsWith('/api/auth/')) {
-    // 多用户模式：弹登录，登录后重试一次
-    await new Promise((resolve) => window.Admin?.login?.(resolve) || resolve());
-    const tok2 = localStorage.getItem('moss-token');
-    if (tok2) {
-      const r2 = await fetch(url, { ...opt, headers: { ...opt.headers, authorization: 'Bearer ' + tok2 } });
-      const j2 = await r2.json().catch(() => ({}));
-      if (r2.ok && j2.ok !== false) return j2;
-    }
-  }
+  const r = await f(url, opt);
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
@@ -637,7 +629,7 @@ function messageNode(m, opts = {}) {
 async function showTrace(chatId, taskId) {
   if (!chatId) return;
   try {
-    const r = await fetch(`/api/chats/${chatId}/tasks`);
+    const r = await (window.authFetch || fetch)(`/api/chats/${chatId}/tasks`);
     const j = await r.json();
     const list = j.tasks || [];
     const t = list.find((x) => x.id === taskId) || list[0];
@@ -1002,7 +994,7 @@ async function send() {
   }, 15000);
 
   try {
-    const res = await fetch('/api/chat', {
+    const res = await (window.authFetch || fetch)('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chatId: state.chat.id, configId: cfg.id, text, images }),
@@ -1533,7 +1525,7 @@ Object.assign(window.App || (window.App = {}), {
   try {
     // 先加载设置
     try {
-      const r = await fetch('/api/settings');
+      const r = await (window.authFetch || fetch)('/api/settings');
       const j = await r.json();
       state.settings = j.settings || {};
       // 外观（主题 / 布局 / 背景 / 自定义 CSS）以服务端为同步点，字号 / 密度一起应用

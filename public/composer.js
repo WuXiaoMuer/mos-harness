@@ -266,7 +266,7 @@
 
   async function loadAgents() {
     try {
-      const r = await fetch('/api/agents');
+      const r = await (window.authFetch || fetch)('/api/agents');
       const j = await r.json();
       if (j.ok) { agentList = j.agents || []; agentActive = j.active || 'agent_default'; }
     } catch { /* 多用户未登录时静默 */ }
@@ -304,7 +304,7 @@
       item.onclick = async () => {
         closeAgentMenu();
         try {
-          const r = await fetch('/api/agents/active', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id }) });
+          const r = await (window.authFetch || fetch)('/api/agents/active', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id }) });
           const j = await r.json();
           if (j.ok) { agentActive = j.active; renderAgentPick(); }
         } catch {}

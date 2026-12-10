@@ -99,7 +99,7 @@
     const loadCaptcha = async () => {
       cimg.innerHTML = '<span class="adm-m">加载中…</span>';
       try {
-        const r = await fetch('/api/auth/captcha');
+        const r = await (window.authFetch || fetch)('/api/auth/captcha');
         const j = await r.json();
         if (!j.ok) throw new Error(j.error || '获取失败');
         captchaId = j.id;
@@ -136,7 +136,7 @@
       if (btn.disabled) return;
       btn.disabled = true;
       try {
-        const r = await fetch('/api/auth/login', {
+        const r = await (window.authFetch || fetch)('/api/auth/login', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username: u.value.trim(), password: pw.value, captchaId, captcha: cinput.value.trim() }),
         });
@@ -224,7 +224,7 @@
 
   async function loadUser() {
     try {
-      const s = await fetch('/api/auth/status').then((r) => r.json());
+      const s = await (window.authFetch || fetch)('/api/auth/status').then((r) => r.json());
       const u = root.querySelector('#admUser');
       if (s.enabled && s.user) u.textContent = `${s.user.username} · ${s.user.role}`;
       else u.textContent = '单机模式 · 无需登录';
@@ -841,7 +841,7 @@
 
   async function exportAgent(a) {
     const withKb = a.kbDocs?.length ? true : false;
-    const r = await fetch('/api/agents/' + a.id + '/export?kb=' + (withKb ? '1' : '0') + '&sign=1', { headers: tokenHeader() });
+    const r = await (window.authFetch || fetch)('/api/agents/' + a.id + '/export?kb=' + (withKb ? '1' : '0') + '&sign=1', { headers: tokenHeader() });
     if (!r.ok) { alert('导出失败'); return; }
     const blob = await r.blob();
     const url = URL.createObjectURL(blob);

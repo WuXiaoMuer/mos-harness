@@ -426,7 +426,7 @@
           draft.testState = 'loading';
           render(key, box);
           try {
-            const r = await fetch('/api/upstream-models', {
+            const r = await (window.authFetch || fetch)('/api/upstream-models', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ baseUrl: draft.baseUrl, apiKey: draft.apiKey }),
