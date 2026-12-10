@@ -45,7 +45,7 @@ function connect(url, tries = 6) { return new Promise((resolve, reject) => { con
 
   t('后台打开', await ev(`!!document.querySelector('.adm-root')`));
   t('品牌标识', (await ev(`document.querySelector('.adm-brand')?.textContent`)).includes('ADMIN'));
-  t('9 个导航', (await ev(`document.querySelectorAll('.adm-nav a').length`)) === 9);
+  t('10 个导航', (await ev(`document.querySelectorAll('.adm-nav a').length`)) === 10);
   const cards = await ev(`document.querySelectorAll('.adm-grid .adm-card').length`);
   t('概览有统计卡片', cards >= 6, cards);
   const cardText = await ev(`[...document.querySelectorAll('.adm-card .adm-k')].map(e=>e.textContent).join(',')`);
@@ -105,6 +105,12 @@ function connect(url, tries = 6) { return new Promise((resolve, reject) => { con
   // 恢复默认
   await ev(`fetch('/api/policy/reset',{method:'POST'})`);
   await new Promise(r => setTimeout(r, 400));
+
+  await clickTab('afdian');
+  const afText = await ev(`document.querySelector('#admPage')?.textContent || ''`);
+  t('赞助授权页', /赞助授权/.test(afText) && /Webhook URL/.test(afText) && /afdian\/webhook/.test(afText), afText.slice(0, 120));
+  t('Webhook 地址可复制', !!(await ev(`!!document.querySelector('#admPage .adm-code')`)));
+  t('提示本机地址限制', /内网穿透|公网 IP/.test(afText), afText.slice(0, 200));
 
   await clickTab('proxy');
   const pxText = await ev(`document.querySelector('#admPage')?.textContent || ''`);

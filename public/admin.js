@@ -93,6 +93,7 @@
           <a data-tab="nodes">节点联邦</a>
           <a data-tab="proxy">网络代理</a>
           <a data-tab="policy">执行策略</a>
+          <a data-tab="afdian">赞助授权</a>
         </nav>
         <div class="adm-side-foot">
           <span class="adm-user" id="admUser"></span>
@@ -116,7 +117,7 @@
     root.querySelectorAll('.adm-nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === t));
     const page = root.querySelector('#admPage');
     page.innerHTML = '';
-    const render = { overview: renderOverview, data: renderData, accounts: renderAccounts, security: renderSecurity, agents: renderAgents, embeddings: renderEmbeddings, nodes: renderNodes, proxy: renderProxy, policy: renderPolicy }[t];
+    const render = { overview: renderOverview, data: renderData, accounts: renderAccounts, security: renderSecurity, agents: renderAgents, embeddings: renderEmbeddings, nodes: renderNodes, proxy: renderProxy, policy: renderPolicy, afdian: renderAfdian }[t];
     render(page, force).catch((e) => page.appendChild(el('div', 'adm-err', '加载失败：' + e.message)));
   }
 
@@ -1046,6 +1047,110 @@
     reset.onclick = async () => { if (confirm('恢复默认策略？所有开关关闭、预算重置。')) { await api('/api/policy/reset', { method: 'POST' }); switchTab('policy'); } };
     actions.appendChild(save); actions.appendChild(reset);
     box.appendChild(actions);
+  }
+
+  // ───────────────────────── 赞助授权（爱发电）─────────────────────────
+  async function renderAfdian(box) {
+    const st = await api('/api/afdian/status');
+    box.appendChild(el('h3', null, '赞助授权'));
+    box.appendChild(el('p', 'adm-p', '通过爱发电接收赞助，付款后自动为赞助者开通 PRO。webhook 是主通道：爱发电在有订单时主动通知本服务；API 对账用于补单。'));
+
+    // 配置状态
+    const cfgPanel = el('div', 'adm-panel');
+    cfgPanel.appendChild(el('div', 'adm-k', '配置状态'));
+    const srow = el('div', 'adm-inline');
+    srow.appendChild(el('span', 'adm-level ' + (st.configured ? 'adm-level-low' : 'adm-level-none'), st.configured ? '已配置' : '未配置'));
+    srow.appendChild(el('span', 'adm-sub', st.configured ? `API 账号 ${st.apiUser}` : '在 .env 中设置 AFDIAN_USER_ID 与 AFDIAN_TOKEN'));
+    cfgPanel.appendChild(srow);
+    if (st.configured && !st.hasWebhookToken) {
+      cfgPanel.appendChild(el('div', 'adm-m', '未设置 AFDIAN_WEBHOOK_TOKEN（可选，用于校验 webhook 来源）'));
+    }
+    box.appendChild(cfgPanel);
+
+    // Webhook URL —— 直接给可复制的地址
+    const whPanel = el('div', 'adm-panel');
+    whPanel.appendChild(el('div', 'adm-k', 'Webhook URL'));
+    const origin = location.origin;
+    const whUrl = origin + '/api/afdian/webhook';
+    const code = el('pre', 'adm-code', whUrl);
+    whPanel.appendChild(code);
+    const copy = el('button', 'adm-btn-primary', '复制');
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(whUrl); copy.textContent = '已复制'; setTimeout(() => (copy.textContent = '复制'), 1500); }
+      catch { copy.textContent = '复制失败'; }
+    };
+    whPanel.appendChild(copy);
+    whPanel.appendChild(el('p', 'adm-p', '把这个地址填到爱发电 → 开发者 → Webhook URL，然后点「发送测试」。本服务会返回 {"ec":200} 表示成功。'));
+    if (origin.includes('127.0.0.1') || origin.includes('localhost')) {
+      whPanel.appendChild(el('div', 'adm-warn', '当前是本机地址，爱发电服务器访问不到。需要：① 部署到有公网 IP 的服务器，或 ② 用内网穿透（frp / ngrok / cloudflared）把本机映射出去，把穿透后的地址填到爱发电。'));
+    }
+    box.appendChild(whPanel);
+
+    // 授权列表
+    const listPanel = el('div', 'adm-panel');
+    listPanel.appendChild(el('div', 'adm-k', `已授权 · ${st.active} 有效 / ${st.total} 总计`));
+    if (!st.licenses.length) {
+      listPanel.appendChild(el('div', 'adm-sub', '还没有授权记录'));
+    } else {
+      for (const l of st.licenses) {
+        const r = el('div', 'adm-row');
+        r.appendChild(el('span', 'adm-level ' + (l.active ? 'adm-level-low' : 'adm-level-none'), l.active ? '有效' : '过期'));
+        const g = el('div', 'adm-grow');
+        g.appendChild(el('div', 'adm-t', l.userId));
+        g.appendChild(el('div', 'adm-m', `到期 ${fmtTime(l.until)} · ${l.orders} 笔订单${l.lastPlanId ? ' · 方案 ' + l.lastPlanId.slice(0, 8) : ''}`));
+        r.appendChild(g);
+        const rev = el('button', 'adm-btn-danger', '撤销');
+        rev.onclick = async () => {
+          if (!confirm(`撤销 ${l.userId} 的 PRO？`)) return;
+          await api('/api/afdian/revoke', { method: 'POST', body: JSON.stringify({ userId: l.userId }) });
+          switchTab('afdian');
+        };
+        r.appendChild(rev);
+        listPanel.appendChild(r);
+      }
+    }
+    box.appendChild(listPanel);
+
+    // 操作
+    const actPanel = el('div', 'adm-panel');
+    actPanel.appendChild(el('div', 'adm-k', '操作'));
+    const row = el('div', 'adm-inline');
+    const syncBtn = el('button', 'adm-btn-ghost', '从爱发电对账');
+    syncBtn.onclick = async () => {
+      syncBtn.disabled = true; syncBtn.textContent = '查询中…';
+      try {
+        const r = await api('/api/afdian/sync', { method: 'POST' });
+        if (!r.ok) throw new Error(r.error);
+        alert(`对账完成：拉取 ${r.fetched} 单，授予 ${r.granted}，跳过 ${r.skipped}，已处理 ${r.dup}`);
+        switchTab('afdian');
+      } catch (e) { alert(e.message); syncBtn.disabled = false; syncBtn.textContent = '从爱发电对账'; }
+    };
+    row.appendChild(syncBtn);
+    const uidIn = el('input'); uidIn.placeholder = '爱发电用户 ID';
+    const moIn = el('input'); moIn.type = 'number'; moIn.min = 1; moIn.value = 1; moIn.style.width = '80px';
+    const grantBtn = el('button', 'adm-btn-primary', '手动开通');
+    grantBtn.onclick = async () => {
+      if (!uidIn.value.trim()) return alert('请填用户 ID');
+      await api('/api/afdian/grant', { method: 'POST', body: JSON.stringify({ userId: uidIn.value.trim(), months: Number(moIn.value) || 1 }) });
+      switchTab('afdian');
+    };
+    row.appendChild(uidIn); row.appendChild(moIn); row.appendChild(grantBtn);
+    actPanel.appendChild(row);
+    box.appendChild(actPanel);
+
+    // 配置说明
+    const helpPanel = el('div', 'adm-panel');
+    helpPanel.appendChild(el('div', 'adm-k', '在 .env 中配置'));
+    helpPanel.appendChild(el('pre', 'adm-code', [
+      '# 爱发电开发者页面获取',
+      'AFDIAN_USER_ID=你的用户ID',
+      'AFDIAN_TOKEN=你的API Token',
+      '',
+      '# 可选：webhook 来源校验',
+      'AFDIAN_WEBHOOK_TOKEN=自定义一串随机字符',
+    ].join('\n')));
+    helpPanel.appendChild(el('p', 'adm-p', '修改后重启 MOS 生效。'));
+    box.appendChild(helpPanel);
   }
 
   // ───────────────────────── 节点联邦 ─────────────────────────

@@ -35,6 +35,7 @@ const emblib = require('./lib/embeddings');
 const agentslib = require('./lib/agents');
 const fedlib = require('./lib/federation');
 const policylib = require('./lib/policy');
+const afdianlib = require('./lib/afdian');
 let reindexJob = null;
 const { createHarness } = require('./lib/harness');
 const { callModel: harnessCallModel } = require('./lib/modelcall');
@@ -1731,6 +1732,17 @@ async function handleApi(req, res, url) {
   const p = url.pathname;
   const method = req.method;
 
+  // ── 爱发电 Webhook（必须在鉴权之前：爱发电不会带我们的 token）──
+  // 约定：无论成败都尽量回 {ec:200}，否则爱发电会反复重试。
+  if (p === '/api/afdian/webhook') {
+    let body = null;
+    try { body = await readBody(req, 1024 * 1024); } catch { body = null; }
+    let out;
+    try { out = await afdianlib.handleWebhook(body, req.headers); }
+    catch (e) { out = { ec: 200, em: 'ok' }; }   // 内部异常也不让爱发电重试
+    return sendJson(res, 200, out);
+  }
+
   // ── 账户中间件 ──
   // 单机模式：直接放行，req.user = local owner
   // 多用户模式：除白名单外全部需要 Bearer token
@@ -1738,6 +1750,7 @@ async function handleApi(req, res, url) {
   const AUTH_PUBLIC = (path) =>
     path.startsWith('/api/auth/') ||
     path.startsWith('/api/remote/') ||   // 远程 API 用自己的 x-remote-token 鉴权
+    path === '/api/afdian/webhook' ||    // 爱发电用自己的 token 校验
     FED_REMOTE.test(path) ||              // 联邦远端端点用自己的 X-Fed-Token 鉴权
     path === '/api/release' ||
     path === '/api/health' ||
@@ -1755,8 +1768,8 @@ async function handleApi(req, res, url) {
     }
   }
   // admin-only 路由守卫：GET /api/configs 与 /api/settings 对登录用户开放（只读），写操作需 admin
-  const ADMIN_WRITE = /^\/api\/(configs|settings|permissions|users|admin|nodes|registration|guard\/policy|guard\/|embeddings|fed\/(config|nodes|push|publish|ping-all))/;
-  const ADMIN_READ = /^\/api\/(users|admin|nodes|registration)/;
+  const ADMIN_WRITE = /^\/api\/(configs|settings|permissions|users|admin|nodes|registration|guard\/policy|guard\/|embeddings|fed\/(config|nodes|push|publish|ping-all)|policy|afdian\/(sync|grant|revoke))/;
+  const ADMIN_READ = /^\/api\/(users|admin|nodes|registration|afdian\/status)/;
   if (req.authMode === 'multi' && req.user && !authlib.isAdmin(req.user)) {
     if (method !== 'GET' && ADMIN_WRITE.test(p) && p !== '/api/guard/scan') {
       return sendJson(res, 403, { ok: false, error: '需要管理员权限' });
@@ -3196,6 +3209,34 @@ async function handleAgentResume(req, res) {
     EXECUTOR.setPolicy({});
     await settingslib.update({ executorPolicy: {} });
     return sendJson(res, 200, { ok: true, policy: EXECUTOR.policy, summary: policylib.describe(EXECUTOR.policy), cost: policylib.costEstimate(EXECUTOR.policy) });
+  }
+
+  // ───────── 爱发电 · PRO 授权 ─────────
+  if (p === '/api/afdian/status' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, ...(await afdianlib.status()) });
+  }
+  if (p === '/api/afdian/sync' && method === 'POST') {
+    try {
+      const r = await afdianlib.sync({ pages: Number(url.searchParams.get('pages')) || 3 });
+      return sendJson(res, 200, { ok: true, ...r });
+    } catch (e) {
+      return sendJson(res, 200, { ok: false, error: e.message });
+    }
+  }
+  if (p === '/api/afdian/grant' && method === 'POST') {
+    const body = await readBody(req);
+    if (!body.userId) return sendJson(res, 400, { ok: false, error: '缺少 userId' });
+    return sendJson(res, 200, { ok: true, ...(await afdianlib.grant(body.userId, Number(body.months) || 1)) });
+  }
+  if (p === '/api/afdian/revoke' && method === 'POST') {
+    const body = await readBody(req);
+    if (!body.userId) return sendJson(res, 400, { ok: false, error: '缺少 userId' });
+    return sendJson(res, 200, { ok: true, ...(await afdianlib.revoke(body.userId)) });
+  }
+  // 当前用户是否为 PRO（多用户模式下用登录用户名关联爱发电 id 的映射，这里只查传入的 id）
+  if (p === '/api/afdian/check' && method === 'GET') {
+    const uid = url.searchParams.get('userId') || '';
+    return sendJson(res, 200, { ok: true, ...(await afdianlib.check(uid)) });
   }
   // 发布信息：是否为无内置模型的发布版 + 变现配置（给前端渲染引导/赞助/广告位）
   if (p === '/api/release' && method === 'GET') {
