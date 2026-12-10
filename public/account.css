@@ -1,0 +1,212 @@
+/* ═══════════════════════════════════════════════════════
+   账号中心 —— 侧栏账号条 + 账号面板
+   依赖 index.html 里在 appearance.css 之后加载
+   ═══════════════════════════════════════════════════════ */
+
+/* ───────── 侧栏账号条 ───────── */
+.side-account {
+  display: flex; align-items: center; gap: 9px;
+  width: 100%; margin: 0 0 8px; padding: 8px 9px;
+  background: var(--bg-3);
+  border: 1px solid var(--line-soft);
+  border-radius: calc(var(--radius) + 1px);
+  color: var(--text); text-align: left; cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+  font-family: inherit; line-height: 1.2;
+}
+.side-account:hover {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: var(--bg-4);
+}
+.side-account:active { transform: translateY(0.5px); }
+.side-account:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 1px;
+}
+
+.sa-avatar {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center; overflow: hidden;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #fff; font-size: 13px; font-weight: 650;
+  letter-spacing: 0; text-transform: uppercase;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
+}
+.sa-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.sa-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sa-name {
+  font-size: 12.5px; font-weight: 550; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sa-role {
+  font-size: 10px; color: var(--muted);
+  font-family: var(--mono); letter-spacing: .5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sa-more {
+  flex: 0 0 auto; color: var(--muted-dim);
+  display: grid; place-items: center;
+  transition: transform var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.side-account:hover .sa-more { color: var(--accent); transform: translateX(1px); }
+
+/* 角色着色 */
+.side-account[data-role='owner'] .sa-role { color: var(--accent); }
+.side-account[data-role='admin'] .sa-role { color: var(--ok, #45d4a0); }
+
+/* ───────── 账号面板 ───────── */
+.acct-sec { margin-bottom: 22px; }
+.acct-sec:last-child { margin-bottom: 0; }
+
+.acct-sec-title {
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: 1.4px;
+  text-transform: uppercase; color: var(--muted);
+  margin-bottom: 11px; padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.acct-sec-desc {
+  font-size: 12px; color: var(--muted); line-height: 1.75;
+  margin: -3px 0 14px;
+}
+.acct-hint {
+  font-size: 11.5px; color: var(--muted-dim);
+  line-height: 1.65; margin-top: 5px;
+}
+.acct-err {
+  font-size: 12px; color: var(--danger, #ff5a4d);
+  padding: 8px 11px; margin-top: 4px;
+  background: color-mix(in srgb, var(--danger, #ff5a4d) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger, #ff5a4d) 30%, transparent);
+  border-radius: var(--radius);
+  line-height: 1.6;
+}
+
+/* 头部卡片 */
+.acct-card {
+  display: flex; align-items: center; gap: 14px;
+  padding: 16px 17px; margin-bottom: 22px;
+  border-radius: calc(var(--radius) + 3px);
+  background:
+    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 62%),
+    var(--bg-3);
+  border: 1px solid var(--line-soft);
+}
+.acct-card .acct-av {
+  width: 52px; height: 52px; border-radius: 50%; flex: 0 0 auto;
+  display: grid; place-items: center; overflow: hidden;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #fff; font-size: 21px; font-weight: 650;
+  text-transform: uppercase; letter-spacing: 0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .22);
+}
+.acct-card .acct-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.acct-card .acct-info { flex: 1; min-width: 0; }
+.acct-card .acct-n {
+  font-size: 16px; font-weight: 600; color: var(--text);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  line-height: 1.35;
+}
+.acct-card .acct-r {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .6px;
+  color: var(--muted); margin-top: 5px;
+}
+.acct-badge {
+  display: inline-block; padding: 1.5px 8px;
+  border-radius: 999px; font-size: 10px; font-weight: 500;
+  letter-spacing: .4px; text-transform: none;
+  border: 1px solid currentColor; opacity: .9;
+  font-family: var(--ui, inherit);
+}
+.acct-badge.owner { color: var(--accent); }
+.acct-badge.admin { color: var(--ok, #45d4a0); }
+.acct-badge.member { color: var(--muted); }
+
+/* 键值列表 */
+.acct-kv {
+  display: grid; grid-template-columns: auto 1fr;
+  gap: 10px 18px; margin: 0; font-size: 12.5px;
+  align-items: baseline;
+}
+.acct-kv dt {
+  color: var(--muted); font-family: var(--mono);
+  font-size: 11.5px; white-space: nowrap;
+}
+.acct-kv dd {
+  color: var(--text); margin: 0; word-break: break-all;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 用量条 */
+.acct-quota {
+  display: flex; align-items: center; gap: 11px;
+  padding: 10px 13px; margin-bottom: 8px;
+  border-radius: var(--radius);
+  background: var(--bg-3); border: 1px solid var(--line-soft);
+  font-size: 12px;
+}
+.acct-quota:last-child { margin-bottom: 0; }
+.acct-quota .aq-label {
+  flex: 0 0 auto; color: var(--muted); font-size: 11.5px;
+  min-width: 56px;
+}
+.acct-quota .aq-unlimited {
+  color: var(--ok, #45d4a0); font-family: var(--mono);
+  font-size: 11.5px; letter-spacing: .5px;
+}
+.acct-quota .aq-bar {
+  flex: 1; height: 5px; border-radius: 999px;
+  background: var(--bg-4); overflow: hidden; min-width: 60px;
+}
+.acct-quota .aq-fill {
+  height: 100%; border-radius: 999px;
+  background: var(--accent);
+  transition: width .3s var(--ease, ease);
+}
+.acct-quota .aq-fill.warn { background: var(--warn, #f2c062); }
+.acct-quota .aq-fill.danger { background: var(--danger, #ff5a4d); }
+.acct-quota .aq-num {
+  flex: 0 0 auto; font-family: var(--mono); font-size: 11px;
+  color: var(--muted); font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 表单：走抽屉既有 .field 约定，这里只补账号页需要的细节 */
+.acct-form { max-width: 360px; }
+.acct-form .field { margin-bottom: 13px; }
+.acct-form .field > label {
+  font-size: 12px; color: var(--muted);
+}
+.acct-form input[type='password'],
+.acct-form input[type='text'] {
+  width: 100%;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px; font-family: inherit;
+  outline: none;
+  transition: border-color var(--dur, .15s) var(--ease, ease), box-shadow var(--dur, .15s) var(--ease, ease);
+}
+.acct-form input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.acct-form input::placeholder { color: var(--muted-dim); }
+
+/* 操作按钮行 */
+.acct-actions {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px;
+}
+.acct-sec .acct-actions:first-child { margin-top: 0; }
+
+/* 窄屏 */
+@media (max-width: 640px) {
+  .acct-kv { grid-template-columns: 1fr; gap: 3px 0; }
+  .acct-kv dt { margin-top: 8px; }
+  .acct-card { padding: 13px 14px; gap: 11px; }
+  .acct-card .acct-av { width: 44px; height: 44px; font-size: 18px; }
+  .acct-quota { flex-wrap: wrap; }
+  .acct-quota .aq-bar { flex-basis: 100%; order: 3; }
+}
