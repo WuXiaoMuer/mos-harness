@@ -498,6 +498,42 @@
         box.appendChild(btns);
       }
 
+      // ── 插件与工具工坊 ──
+      if (key === 'ext') {
+        box.appendChild(el('div', 'm', '插件可以往系统里注入新工具和钩子；工具工坊让 AI 自己写工具给自己用。')).style.cssText =
+          'font-size:12.5px;color:var(--muted);margin-bottom:18px;line-height:1.7';
+
+        const card = (title, desc, btnText, onClick) => {
+          const w = el('div');
+          w.style.cssText = 'display:flex;align-items:center;gap:14px;padding:14px 16px;margin-bottom:12px;background:var(--bg-3);border:1px solid var(--line-soft);border-radius:calc(var(--radius) + 2px)';
+          const g = el('div', 'grow');
+          const t = el('div', null, title);
+          t.style.cssText = 'font-size:13.5px;font-weight:550;color:var(--text);margin-bottom:3px';
+          g.appendChild(t);
+          const d = el('div', null, desc);
+          d.style.cssText = 'font-size:11.5px;color:var(--muted);line-height:1.6';
+          g.appendChild(d);
+          w.appendChild(g);
+          const b = el('button', 'btn btn-primary btn-sm', btnText);
+          b.onclick = onClick;
+          w.appendChild(b);
+          box.appendChild(w);
+        };
+
+        card('插件', '安装扩展、注入工具与钩子、在线启用禁用', '管理插件', () => {
+          if (window.ExtCenter) window.ExtCenter.openPlugins();
+        });
+
+        card('工具工坊', '查看 AI 自己造的工具、读源码、删除', '打开工坊', () => {
+          if (window.ExtCenter) window.ExtCenter.openToolsmith();
+        });
+
+        const tip = el('div');
+        tip.style.cssText = 'margin-top:16px;padding:11px 13px;background:var(--bg-3);border:1px solid var(--line-soft);border-radius:var(--radius);font-size:11.5px;color:var(--muted);line-height:1.75';
+        tip.textContent = '想让 AI 自己造工具？直接在对话里说需求，比如「做一个能查 GitHub 用户仓库数的工具」。AI 会写代码、试跑、注册，下一轮就能用。';
+        box.appendChild(tip);
+      }
+
       if (key === 'storage') {
         box.appendChild(el('div', 'm', '数据保存在 data/ 目录，可直接备份整个目录。')).style.cssText =
           'font-size:12.5px;color:var(--muted);margin-bottom:16px;line-height:1.7';
@@ -533,6 +569,7 @@
         { key: 'ui', label: '界面' },
         { key: 'monetize', label: '发布与变现' },
         { key: 'retrieval', label: '检索' },
+        { key: 'ext', label: '插件与工坊' },
         { key: 'storage', label: '存储' },
       ],
       initialTab,

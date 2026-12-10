@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 /**
  * MOS 魔思 - 本地任务图智能体
  * 零依赖：仅使用 Node.js 内置模块（需 Node 18+，实测 Node 24）
@@ -39,6 +39,10 @@ const fedlib = require('./lib/federation');
 const policylib = require('./lib/policy');
 const afdianlib = require('./lib/afdian');
 const captchalib = require('./lib/captcha');
+const pluginslib = require('./lib/plugins');
+const toolsmithlib = require('./lib/toolsmith');
+const previewlib = require('./lib/preview');
+const reportlib = require('./lib/report');
 let reindexJob = null;
 const { createHarness } = require('./lib/harness');
 const { callModel: harnessCallModel } = require('./lib/modelcall');
@@ -130,6 +134,23 @@ toolslib.attachRegistry(TOOL_REG, WORKSPACE);
 
 // ───────────────────────── 工具函数 ─────────────────────────
 const uid = (p = '') => p + crypto.randomBytes(8).toString('hex');
+
+// ───────── plugins / toolsmith init ─────────
+pluginslib.init({ registry: TOOL_REG, hooks: HOOKS });
+toolsmithlib.init({ registry: TOOL_REG, hooks: HOOKS });
+
+setTimeout(async () => {
+  try {
+    const r = await toolsmithlib.loadAll();
+    const ok = r.filter((x) => x.ok).length;
+    if (r.length) console.log(`  custom tools: ${ok}/${r.length} loaded`);
+  } catch (e) { console.warn('  custom tools load failed:', e.message); }
+  try {
+    const r = await pluginslib.loadAll();
+    const ok = r.filter((x) => x.ok).length;
+    if (r.length) console.log(`  plugins: ${ok}/${r.length} loaded`);
+  } catch (e) { console.warn('  plugins load failed:', e.message); }
+}, 800);
 
 // 会话列表元数据缓存：按「文件 mtime + 大小」判断是否失效，避免每次刷新侧栏都全量读会话
 const chatMetaCache = new Map();
@@ -3325,6 +3346,95 @@ async function handleAgentResume(req, res) {
 
   // ───────── 免费额度池 ─────────
   // 免费模型额度有限，多个通道按健康度调度，避免死磕一个被限流的源
+  // ───────── 插件系统 ─────────
+  if (p === '/api/plugins' && method === 'GET') {
+    const list = await pluginslib.scan();
+    return sendJson(res, 200, { ok: true, plugins: list, stats: pluginslib.stats(), dir: pluginslib.PLUGIN_DIR });
+  }
+  if (p === '/api/plugins/install' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const r = await pluginslib.install(body);
+      return sendJson(res, 200, { ok: true, ...r });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: e.message });
+    }
+  }
+  if (p === '/api/plugins/check' && method === 'POST') {
+    const body = await readBody(req);
+    const syn = pluginslib.checkSyntax(String(body.code || ''));
+    const errs = body.manifest ? pluginslib.validateManifest(body.manifest) : [];
+    return sendJson(res, 200, { ok: syn.ok && errs.length === 0, syntax: syn, manifestErrors: errs });
+  }
+  const mPlugin = /^\/api\/plugins\/([A-Za-z0-9_-]+)(\/(source|reload|enable|disable))?$/.exec(p);
+  if (mPlugin) {
+    const pid = mPlugin[1];
+    const action = mPlugin[3];
+    if (!action && method === 'GET') {
+      try { return sendJson(res, 200, { ok: true, ...(await pluginslib.readSource(pid)) }); }
+      catch (e) { return sendJson(res, 404, { ok: false, error: e.message }); }
+    }
+    if (!action && method === 'PUT') {
+      const body = await readBody(req);
+      try {
+        await pluginslib.writeSource(pid, body);
+        return sendJson(res, 200, { ok: true });
+      } catch (e) { return sendJson(res, 400, { ok: false, error: e.message }); }
+    }
+    if (!action && method === 'DELETE') {
+      try { await pluginslib.remove(pid); return sendJson(res, 200, { ok: true }); }
+      catch (e) { return sendJson(res, 400, { ok: false, error: e.message }); }
+    }
+    if (action === 'reload' && method === 'POST') {
+      try { return sendJson(res, 200, { ok: true, ...(await pluginslib.reload(pid)) }); }
+      catch (e) { return sendJson(res, 400, { ok: false, error: e.message }); }
+    }
+    if (action === 'enable' && method === 'POST') {
+      const r = await pluginslib.setEnabled(pid, true);
+      return sendJson(res, r.ok ? 200 : 400, r);
+    }
+    if (action === 'disable' && method === 'POST') {
+      const r = await pluginslib.setEnabled(pid, false);
+      return sendJson(res, r.ok ? 200 : 400, r);
+    }
+  }
+
+  // ───────── 工具工坊（AI 自造工具）─────────
+  if (p === '/api/toolsmith' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, tools: await toolsmithlib.list(), stats: toolsmithlib.stats(), dir: toolsmithlib.TOOL_DIR });
+  }
+  if (p === '/api/toolsmith' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const r = await toolsmithlib.forge(body);
+      return sendJson(res, r.ok ? 200 : 400, r);
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: e.message });
+    }
+  }
+  if (p === '/api/toolsmith/test' && method === 'POST') {
+    const body = await readBody(req);
+    return sendJson(res, 200, await toolsmithlib.test(body));
+  }
+  const mCustomTool = /^\/api\/toolsmith\/([a-z][a-z0-9_]{1,50})$/.exec(p);
+  if (mCustomTool) {
+    if (method === 'GET') {
+      try { return sendJson(res, 200, { ok: true, name: mCustomTool[1], code: await toolsmithlib.readCode(mCustomTool[1]) }); }
+      catch (e) { return sendJson(res, 404, { ok: false, error: e.message }); }
+    }
+    if (method === 'DELETE') {
+      try { await toolsmithlib.remove(mCustomTool[1]); return sendJson(res, 200, { ok: true }); }
+      catch (e) { return sendJson(res, 400, { ok: false, error: e.message }); }
+    }
+  }
+
+  // ───────── 输出预览（给前端渲染用）─────────
+  if (p === '/api/preview' && method === 'POST') {
+    const body = await readBody(req);
+    return sendJson(res, 200, { ok: true, preview: previewlib.build(body.value, { toolName: body.tool }) });
+  }
+
+  // ───────── 免费额度池 ─────────
   if (p === '/api/freepool' && method === 'GET') {
     const st = await loadConfigs();
     const sum = await freepoollib.summary(st.configs);

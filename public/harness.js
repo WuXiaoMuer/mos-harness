@@ -631,6 +631,37 @@ if (payload.text && payload.text.includes('敏感词')) {
                 if ((ev.type === 'run.result' || ev.type === 'result') && ev.finalText) finalBox.textContent = ev.finalText;
                 if (ev.type === 'error' || ev.type.endsWith('.failed')) finalBox.textContent = ev.error || '执行失败';
 
+                // 工具结果：渲染结构化预览
+                if (ev.type === 'node.tool' && ev.phase === 'result' && ev.preview && window.Preview) {
+                  const holder = el('div', 'out-tool-holder');
+                  holder.style.cssText = 'margin:6px 0 10px 14px;border-left:2px solid var(--line);padding-left:10px';
+                  const lbl = el('div', null, (ev.name || 'tool') + ' · ' + (ev.ms || 0) + 'ms');
+                  lbl.style.cssText = 'font-family:var(--mono);font-size:10.5px;color:var(--muted);margin-bottom:5px;text-transform:uppercase;letter-spacing:.6px';
+                  holder.appendChild(lbl);
+                  try { holder.appendChild(window.Preview.render(ev.preview)); } catch (e) {
+                    holder.appendChild(el('div', null, '(预览渲染失败)'));
+                  }
+                  logBox.appendChild(holder);
+                  logBox.scrollTop = logBox.scrollHeight;
+                  return;
+                }
+
+                // 任务汇报：跑完自动展示
+                if (ev.type === 'run.report' && ev.report && window.ReportCard) {
+                  try {
+                    const card = window.ReportCard.render(ev.report, {
+                      onAction(n) {
+                        if (n.prompt && window.App && window.App.sendText) window.App.sendText(n.prompt);
+                        else if (window.Notify) window.Notify.toast(n.detail || n.title, { type: 'info' });
+                      },
+                    });
+                    finalBox.appendChild(card);
+                  } catch (e) {
+                    // 汇报渲染失败不影响主流程
+                  }
+                  return;
+                }
+
                 if (ev.type === 'node.token') return;
                 const line = el('div', 'audit-line');
                 line.appendChild(el('span', 'ts', new Date(ev.at || Date.now()).toLocaleTimeString()));
