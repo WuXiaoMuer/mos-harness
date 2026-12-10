@@ -13,7 +13,7 @@
   };
   const api = async (p, opt = {}) => {
     const token = localStorage.getItem('moss-token');
-    const r = await fetch(p, {
+    const r = await (window.authFetch || fetch)(p, {
       headers: { 'Content-Type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
       ...opt,
     });

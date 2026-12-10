@@ -20,7 +20,7 @@
       o.headers['Content-Type'] = 'application/json';
       o.body = JSON.stringify(b);
     }
-    const r = await fetch(p, o);
+    const r = await (window.authFetch || fetch)(p, o);
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`);
     return j;

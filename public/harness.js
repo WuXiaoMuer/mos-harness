@@ -19,7 +19,7 @@
       o.headers['Content-Type'] = 'application/json';
       o.body = JSON.stringify(b);
     }
-    const r = await fetch(p, o);
+    const r = await (window.authFetch || fetch)(p, o);
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`);
     return j;
@@ -27,7 +27,7 @@
 
   /** 读 SSE 事件流；每个事件回调一次 */
   async function streamAgent(url, body, onEvent) {
-    const res = await fetch(url, {
+    const res = await (window.authFetch || fetch)(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

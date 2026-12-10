@@ -76,5 +76,26 @@ t('/api/permissions 走 authFetch', /authFetch/.test(widgets));
 const ui = fs.readFileSync(path.join(PUB, 'ui.js'), 'utf8');
 t('/api/phrases 走 authFetch', /authFetch/.test(ui));
 
+console.log('\n【7】各模块自实现的 api() 也必须走 authFetch');
+// 这些模块各有一份 api(m, p, b)，内部是 fetch(p, o) —— 变量 URL，
+// 上一轮的批量替换只匹配了字面量，漏掉了这些，
+// 导致设置面板 / Agent 面板 / 模型面板在多用户下全是空的。
+for (const f of ['panels.js', 'panels2.js', 'addmodel.js', 'harness.js', 'admin.js']) {
+  const src = fs.readFileSync(path.join(PUB, f), 'utf8');
+  const hasBare = /const r = await fetch\(p, o\);/.test(src);
+  const hasBare2 = /const r = await fetch\(p, \{/.test(src);
+  const hasBare3 = /const res = await fetch\(url, \{/.test(src);
+  t(`${f} 的 api() 不再用裸 fetch`, !hasBare && !hasBare2 && !hasBare3, { hasBare, hasBare2, hasBare3 });
+  t(`${f} 用了 authFetch`, /\(window\.authFetch \|\| fetch\)\(/.test(src));
+}
+
+console.log('\n【8】设置面板能拿到数据');
+const p2 = fs.readFileSync(path.join(PUB, 'panels2.js'), 'utf8');
+t('openSettings 存在', /async function openSettings/.test(p2));
+t('openSettings 拉 /api/settings', /api\('GET', '\/api\/settings'\)/.test(p2));
+t('openSettings 有 6 个 tab', /key: 'models'[\s\S]{0,400}key: 'storage'/.test(p2));
+t('tab 齐全', ['models', 'tools', 'ui', 'monetize', 'retrieval', 'storage'].every((k) => p2.includes(`key: '${k}'`)));
+t('drawer.open 传入 render', /drawer\.open\(\s*'[\s\S]{0,600}render\s*\)/.test(p2));
+
 console.log(`\n${'═'.repeat(46)}\n  通过 ${pass} / 失败 ${fail}\n${'═'.repeat(46)}`);
 process.exit(fail ? 1 : 0);
