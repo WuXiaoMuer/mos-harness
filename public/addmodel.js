@@ -120,6 +120,24 @@
       free: true,
     },
     {
+      id: 'chatanywhere',
+      name: 'ChatAnywhere',
+      icon: '💠',
+      baseUrl: 'https://api.chatanywhere.tech',
+      protocol: 'openai-chat',
+      models: [
+        'deepseek-v4.1-flash',
+        'deepseek-v4.1-flash-1017',
+        'deepseek-v3.2',
+        'gpt-4o-mini',
+        'gpt-5-nano',
+      ],
+      hint: '免费 Key 可用。最便宜是 deepseek-v4.1-flash（输入 1 / 输出 4 CA per M）。' +
+            '注意 deepseek-chat 已失效（会挂到超时），别选。',
+      keyHint: 'sk-...',
+      free: true,
+    },
+    {
       id: 'opencode',
       name: 'OpenCode 免费',
       icon: '🆓',
