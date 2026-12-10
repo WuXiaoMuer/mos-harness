@@ -1666,6 +1666,45 @@ function etagOf(buf, suffix = '') {
   return '"' + crypto.createHash('sha1').update(buf).digest('base64url').slice(0, 20) + suffix + '"';
 }
 
+/**
+ * 把 index.html 里引用的 js/css 的 ?v=xxx 换成真实内容哈希。
+ *
+ * 背景：index.html 里原来写死 ?v=22，改了 js 但版本号没动，
+ * 浏览器就会一直用缓存的旧文件 —— 修了 bug 用户那边却没变化。
+ * 这里按文件内容算 8 位哈希，内容一变 URL 就变，缓存自然失效。
+ */
+const assetVerCache = new Map();   // path -> { mtimeMs, size, hash }
+
+async function injectAssetVersions(html) {
+  const re = /(src|href)="(\/[^"?]+\.(?:js|css))\?v=[^"]*"/g;
+  const refs = new Set();
+  let m;
+  while ((m = re.exec(html))) refs.add(m[2]);
+
+  const hashes = new Map();
+  for (const p of refs) {
+    try {
+      const st = await fsp.stat(path.join(PUBLIC_DIR, p.replace(/^\//, '')));
+      const cached = assetVerCache.get(p);
+      if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+        hashes.set(p, cached.hash);
+        continue;
+      }
+      const buf = await fsp.readFile(path.join(PUBLIC_DIR, p.replace(/^\//, '')));
+      const h = crypto.createHash('sha1').update(buf).digest('base64url').slice(0, 8);
+      assetVerCache.set(p, { mtimeMs: st.mtimeMs, size: st.size, hash: h });
+      hashes.set(p, h);
+    } catch {
+      /* 文件不存在就保留原样 */
+    }
+  }
+
+  return html.replace(re, (full, attr, p) => {
+    const h = hashes.get(p);
+    return h ? `${attr}="${p}?v=${h}"` : full;
+  });
+}
+
 // 真实版本号：前端 meta、关于面板、节点上报统一取这里
 const VERSION = (() => {
   try { return require('./package.json').version || '0.0.0'; } catch { return '0.0.0'; }
@@ -1731,10 +1770,14 @@ async function serveStatic(req, res, pathname) {
   // index.html 注入真实版本号：避免 meta 里的版本与 package.json 脱节
   if (clean === '/index.html') {
     const src = entry.buf.toString('utf8');
-    const injected = src.replace(
+    let injected = src.replace(
       /(<meta name="moss-version" content=")[^"]*(")/,
       `$1${VERSION}$2`,
     );
+    // 把 ?v=22 这类写死的版本号换成每个资源的真实内容哈希。
+    // 否则改了 js/css 但版本号没变，浏览器一直吃旧缓存 —— 表现为
+    // "代码明明修了，页面上还是老行为"。
+    injected = await injectAssetVersions(injected);
     if (injected !== src) {
       entry.buf = Buffer.from(injected, 'utf8');
       entry.etag = etagOf(entry.buf);
