@@ -1217,3 +1217,95 @@ input[type='range']::-moz-range-thumb {
   .composer-top .quick-phrases::-webkit-scrollbar { height: 0; }
   .composer-top .qp { flex: 0 0 auto; }
 }
+
+/* ───────── 侧栏账号条 ───────── */
+.side-account {
+  display: flex; align-items: center; gap: 9px;
+  width: 100%; margin: 0 0 8px; padding: 8px 9px;
+  background: var(--bg-3); border: 1px solid var(--line-soft);
+  border-radius: calc(var(--radius) + 1px);
+  color: var(--text); text-align: left; cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+  font-family: inherit;
+}
+.side-account:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--bg-4); }
+.side-account:active { transform: translateY(0.5px); }
+
+.sa-avatar {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #fff; font-size: 13px; font-weight: 650; line-height: 1;
+  overflow: hidden; letter-spacing: 0;
+}
+.sa-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+.sa-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.sa-name {
+  font-size: 12.5px; font-weight: 550; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sa-role {
+  font-size: 10.5px; color: var(--muted);
+  font-family: var(--mono); letter-spacing: .4px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sa-more { flex: 0 0 auto; color: var(--muted-dim); display: grid; place-items: center; }
+
+/* 角色徽标色 */
+.side-account[data-role='owner'] .sa-role { color: var(--accent); }
+.side-account[data-role='admin'] .sa-role { color: var(--ok, #45d4a0); }
+
+/* ───────── 账号面板 ───────── */
+.acct-sec { margin-bottom: 20px; }
+.acct-sec-title {
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: 1.4px;
+  text-transform: uppercase; color: var(--muted);
+  margin-bottom: 10px; padding-bottom: 7px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.acct-card {
+  display: flex; align-items: center; gap: 13px;
+  padding: 15px 16px; border-radius: calc(var(--radius) + 2px);
+  background: var(--bg-3); border: 1px solid var(--line-soft);
+  margin-bottom: 14px;
+}
+.acct-card .acct-av {
+  width: 52px; height: 52px; border-radius: 50%; flex: 0 0 auto;
+  display: grid; place-items: center; overflow: hidden;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #fff; font-size: 21px; font-weight: 650;
+}
+.acct-card .acct-av img { width: 100%; height: 100%; object-fit: cover; }
+.acct-card .acct-info { flex: 1; min-width: 0; }
+.acct-card .acct-n { font-size: 16px; font-weight: 600; color: var(--text); }
+.acct-card .acct-r {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .6px;
+  color: var(--muted); margin-top: 3px;
+}
+.acct-card .acct-badge {
+  display: inline-block; margin-left: 7px; padding: 1px 7px;
+  border-radius: 999px; font-size: 10px; letter-spacing: .5px;
+  border: 1px solid currentColor; opacity: .85;
+}
+.acct-card .acct-badge.owner { color: var(--accent); }
+.acct-card .acct-badge.admin { color: var(--ok, #45d4a0); }
+.acct-card .acct-badge.member { color: var(--muted); }
+
+.acct-kv { display: grid; grid-template-columns: auto 1fr; gap: 9px 16px; font-size: 12.5px; }
+.acct-kv dt { color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
+.acct-kv dd { color: var(--text); margin: 0; word-break: break-all; }
+
+.acct-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.acct-quota {
+  display: flex; align-items: center; gap: 10px;
+  padding: 11px 13px; border-radius: var(--radius);
+  background: var(--bg-3); border: 1px solid var(--line-soft);
+  font-size: 12px; margin-bottom: 9px;
+}
+.acct-quota .aq-bar {
+  flex: 1; height: 5px; border-radius: 999px;
+  background: var(--bg-4); overflow: hidden;
+}
+.acct-quota .aq-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+.acct-quota .aq-num { font-family: var(--mono); font-size: 11px; color: var(--muted); }

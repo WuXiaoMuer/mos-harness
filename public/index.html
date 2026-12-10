@@ -76,6 +76,19 @@
       <div class="chat-list" id="chatList"></div>
     </div>
 
+    <!-- 当前登录账号：头像 + 名字 + 角色，点击打开账号面板 -->
+    <button class="side-account" id="btnAccount" title="账号">
+      <span class="sa-avatar" id="saAvatar">?</span>
+      <span class="sa-body">
+        <span class="sa-name" id="saName">未登录</span>
+        <span class="sa-role" id="saRole">单机模式</span>
+      </span>
+      <span class="sa-more">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+      </span>
+    </button>
+
     <div class="side-foot">
       <span id="statusDot" class="dot"></span>
       <span id="statusText">就绪</span>
@@ -292,6 +305,8 @@
 <script src="/harness.js?v=22"></script>
 <script src="/notify.js?v=22"></script>
 <script src="/composer.js?v=22"></script>
+<script src="/agents-ui.js?v=22"></script>
+<script src="/account.js?v=22"></script>
 <script src="/release.js?v=22"></script>
 <script src="/admin.js?v=22"></script>
 <script src="/app.js?v=22"></script>

@@ -20,7 +20,9 @@ t('定义在 window 上', /window\.authFetch = authFetch/.test(af));
 t('有防重复装载', /if \(window\.authFetch\) return/.test(af));
 t('读取 moss-token', /getItem\('moss-token'\)/.test(af));
 t('只给 /api/ 加 token', /url\.startsWith\('\/api\/'\)/.test(af));
-t('跳过 /api/auth/ 自身', /!url\.startsWith\('\/api\/auth\/'\)/.test(af));
+// 登录类接口不需要 token，但 status/me 必须带 —— 否则账号条永远显示"未登录"
+t('登录类接口免 token', /AUTH_OPEN/.test(af) && /captcha\|login\|register/.test(af));
+t('status/me 会带 token', /needAuth = url\.startsWith\('\/api\/'\) && !AUTH_OPEN\.test\(url\)/.test(af));
 t('401 时触发登录', /res\.status === 401 && retryOn401/.test(af));
 t('登录后重试一次', /headers\.authorization = 'Bearer ' \+ t2[\s\S]{0,120}await fetch/.test(af));
 t('并发只弹一个框', /if \(loginPromise\) return loginPromise/.test(af));

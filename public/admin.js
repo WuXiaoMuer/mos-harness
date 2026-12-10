@@ -143,6 +143,7 @@
         const j = await r.json();
         if (!r.ok) throw new Error(j.error || '登录失败');
         localStorage.setItem('moss-token', j.token);
+        window.dispatchEvent(new CustomEvent('moss:auth-changed'));
         finish(j);
       } catch (e) {
         err.textContent = e.message; err.style.display = 'block';
@@ -411,6 +412,7 @@
         try {
           const r = await api('/api/admin/enable-multi', { method: 'POST', body: JSON.stringify({ username: u.value.trim(), password: pw.value }) });
           localStorage.setItem('moss-token', r.token);
+          window.dispatchEvent(new CustomEvent('moss:auth-changed'));
           renderAccounts(box.parentElement.querySelector('#admPage') || box);
           loadUser();
         } catch (e) { alert(e.message); }
@@ -529,6 +531,7 @@
         if (!confirm('关闭后所有人免登录访问，且现有登录态失效。确定？')) return;
         await api('/api/admin/disable-multi', { method: 'POST' });
         localStorage.removeItem('moss-token');
+        window.dispatchEvent(new CustomEvent('moss:auth-changed'));
         switchTab('accounts');
       };
       box.appendChild(dis);
@@ -537,7 +540,12 @@
     // 登出
     const lo = el('button', 'adm-btn-ghost', '登出');
     lo.style.marginTop = '10px';
-    lo.onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); localStorage.removeItem('moss-token'); close(); openLogin(); };
+    lo.onclick = async () => {
+      await api('/api/auth/logout', { method: 'POST' });
+      localStorage.removeItem('moss-token');
+      window.dispatchEvent(new CustomEvent('moss:auth-changed'));
+      close(); openLogin();
+    };
     box.appendChild(lo);
   }
 

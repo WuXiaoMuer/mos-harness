@@ -57,7 +57,16 @@
   async function authFetch(input, init = {}, opts = {}) {
     const retryOn401 = opts.retryOn401 !== false;
     const url = String(input);
-    const needAuth = url.startsWith('/api/') && !url.startsWith('/api/auth/');
+
+    // 哪些 /api/auth/* 不需要 token：
+    //   captcha / login / register —— 登录前就要能调
+    // 其余（status、me、logout、password）必须带 token，
+    // 否则 status 永远返回 user:null，账号条一直显示"未登录"。
+    const AUTH_OPEN = /^\/api\/auth\/(captcha|login|register)\b/;
+    const isAuth = url.startsWith('/api/auth/');
+    const needAuth = url.startsWith('/api/') && !AUTH_OPEN.test(url);
+    // 带 token 但 401 时不要去弹登录框（status/me 探测用）
+    const canRetry = needAuth && !isAuth;
 
     const headers = { ...(init.headers || {}) };
     const t = tok();
@@ -65,7 +74,7 @@
 
     let res = await fetch(input, { ...init, headers });
 
-    if (needAuth && res.status === 401 && retryOn401) {
+    if (canRetry && res.status === 401 && retryOn401) {
       const ok = await ensureLogin();
       if (ok) {
         const t2 = tok();

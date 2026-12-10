@@ -264,6 +264,9 @@
   let agentActive = 'agent_default';
   let agentMenu = null;
 
+  // 预设被改动后自动刷新切换器
+  window.addEventListener('moss:agents-changed', () => { loadAgents(); });
+
   async function loadAgents() {
     try {
       const r = await (window.authFetch || fetch)('/api/agents');
@@ -313,7 +316,12 @@
     }
     menu.appendChild(el('div', 'model-menu-sep'));
     const manage = el('div', 'model-menu-add', '⚙ 管理 Agent 预设');
-    manage.onclick = () => { closeAgentMenu(); window.Admin?.open('agents'); };
+    manage.onclick = () => {
+      closeAgentMenu();
+      // 优先用前端抽屉，不再跳后台（后台只留高级功能入口）
+      if (window.AgentCenter && window.AgentCenter.open) window.AgentCenter.open();
+      else window.Admin?.open?.('agents');
+    };
     menu.appendChild(manage);
 
     const r = anchor.getBoundingClientRect();
