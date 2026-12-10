@@ -194,11 +194,27 @@
 .adm-field { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 140px; }
 .adm-field label { font-family: var(--a-mono); font-size: 10px; letter-spacing: 1.5px; color: var(--a-muted); text-transform: uppercase; }
 .adm-root input, .adm-root select, .adm-root textarea, .adm-mask input, .adm-mask select, .adm-mask textarea {
-  font-family: var(--a-ui); font-size: 13px;
+  font-family: var(--a-ui, 'Rajdhani', 'Segoe UI', 'Microsoft YaHei', sans-serif); font-size: 13px;
   padding: 8px 10px;
-  background: var(--a-bg); color: var(--a-text);
-  border: 1px solid var(--a-line); border-radius: 2px;
+  /* 每个 var() 都带兜底值：即使变量作用域出问题，也不会变成透明底 + 黑字 */
+  background: var(--a-bg, #070a0d);
+  color: var(--a-text, #dfe9ef);
+  border: 1px solid var(--a-line, #22303a); border-radius: 2px;
   outline: none;
+  caret-color: var(--a-amber, #e8a33d);
+  -webkit-text-fill-color: currentColor;   /* 防止某些 UA 样式把文字刷成透明 */
+}
+.adm-root input::placeholder, .adm-mask input::placeholder,
+.adm-root textarea::placeholder, .adm-mask textarea::placeholder {
+  color: var(--a-muted, #6b7c8a);
+  opacity: 1;
+  -webkit-text-fill-color: var(--a-muted, #6b7c8a);
+}
+/* 密码框：确保掩码圆点用文字色，不用 UA 默认的透明 */
+.adm-root input[type='password'], .adm-mask input[type='password'] {
+  color: var(--a-text, #dfe9ef);
+  -webkit-text-fill-color: var(--a-text, #dfe9ef);
+  letter-spacing: 1px;
 }
 .adm-root input:focus, .adm-root select:focus, .adm-root textarea:focus,
 .adm-mask input:focus, .adm-mask select:focus, .adm-mask textarea:focus {
@@ -224,10 +240,32 @@
 .adm-scan-out { margin-top: 10px; font-family: var(--a-mono); font-size: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 
 /* 登录层 */
+/* 注意：.adm-mask 挂在 document.body 上，不在 .adm-root 内部，
+   所以 --a-* 变量必须在这里重新定义一遍，否则 input 的
+   color/background 全部取不到值 → 输入框看不见、文字变黑不可读。 */
 .adm-mask {
+  --a-bg: #070a0d;
+  --a-bg2: #0b1015;
+  --a-bg3: #10171d;
+  --a-bg4: #161f27;
+  --a-line: #22303a;
+  --a-text: #dfe9ef;
+  --a-text2: #a7b6c2;
+  --a-muted: #6b7c8a;
+  --a-amber: #e8a33d;
+  --a-amber2: #f2c062;
+  --a-cyan: #5cc8ff;
+  --a-ok: #45d4a0;
+  --a-warn: #f2c062;
+  --a-danger: #ff5a4d;
+  --a-mono: 'Share Tech Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --a-ui: 'Rajdhani', 'DIN Alternate', 'Segoe UI', 'Microsoft YaHei', sans-serif;
+
   position: fixed; inset: 0; z-index: 300;
   background: rgba(0, 0, 0, .7); backdrop-filter: blur(4px);
   display: grid; place-items: center;
+  font-family: var(--a-ui);
+  color: var(--a-text);
 }
 .adm-login {
   width: 360px; padding: 28px 28px 22px;
@@ -235,8 +273,7 @@
   clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
   color: var(--a-text, #dfe9ef);
   display: flex; flex-direction: column; gap: 12px;
-  font-family: 'Rajdhani', 'Segoe UI', 'Microsoft YaHei', sans-serif;
-  --a-bg: #070a0d; --a-bg2: #0b1015; --a-line: #22303a; --a-text: #dfe9ef; --a-muted: #6b7c8a; --a-amber: #e8a33d; --a-amber2: #f2c062; --a-mono: monospace;
+  font-family: var(--a-ui);
 }
 .adm-login .adm-brand {
   border: none; padding: 0; font-size: 16px; letter-spacing: 2px; color: var(--a-text);
