@@ -29,6 +29,7 @@ const toolslib = require('./lib/tools');
 const docslib = require('./lib/docs');
 const { TaskTrace, saveTask, extractFiles } = require('./lib/tasks');
 const retrylib = require('./lib/retry');
+const freepoollib = require('./lib/freepool');
 const guard = require('./lib/guard');
 const authlib = require('./lib/auth');
 const emblib = require('./lib/embeddings');
@@ -1270,14 +1271,26 @@ async function callWithFallback(cfg, messages, signal, handlers, opts) {
   let activeCfg = cfg;
 
   for (let attempt = 0; ; attempt++) {
+    const t0 = Date.now();
     try {
-      return await callWithRawMessages(activeCfg, messages, signal, handlers);
+      const out = await callWithRawMessages(activeCfg, messages, signal, handlers);
+      // 成功：记入免费池健康度（含延迟与 token 用量）
+      freepoollib.recordSuccess(activeCfg, Date.now() - t0, out?.usage?.total_tokens || 0).catch(() => {});
+      return out;
     } catch (err) {
       const info = retrylib.classify(err);
+      // 失败也记：429/402 会让该通道进入冷却，后续调度自动避开
+      freepoollib.recordFailure(activeCfg, err).catch(() => {});
+
       if (!info.switchable || attempt >= maxSwitch) throw err;
 
       const allCfg = (await loadConfigs()).configs;
-      const alt = retrylib.pickAlternative(allCfg, activeCfg, tried);
+      // 优先用额度感知调度（免费额度有限时自动挑还有余量的通道），
+      // 池子里挑不出再退回原来的简单策略
+      const exclude = new Set(tried);
+      exclude.add(`${activeCfg.baseUrl}|${activeCfg.model}`);
+      let alt = await freepoollib.pick(allCfg, { exclude }).catch(() => null);
+      if (!alt) alt = retrylib.pickAlternative(allCfg, activeCfg, tried);
       if (!alt) throw err;
 
       tried.add(`${alt.baseUrl}|${alt.model}`);
@@ -3247,6 +3260,31 @@ async function handleAgentResume(req, res) {
     return sendJson(res, 200, { ok: true, policy: EXECUTOR.policy, summary: policylib.describe(EXECUTOR.policy), cost: policylib.costEstimate(EXECUTOR.policy) });
   }
 
+  // ───────── 免费额度池 ─────────
+  // 免费模型额度有限，多个通道按健康度调度，避免死磕一个被限流的源
+  if (p === '/api/freepool' && method === 'GET') {
+    const st = await loadConfigs();
+    const sum = await freepoollib.summary(st.configs);
+    return sendJson(res, 200, {
+      ok: true,
+      ...sum,
+      config: await freepoollib.config(),
+      defaults: freepoollib.DEFAULTS,
+    });
+  }
+  if (p === '/api/freepool/reset' && method === 'POST') {
+    const body = await readBody(req);
+    if (body && body.key) await freepoollib.reset(body.key);
+    else await freepoollib.resetAll();
+    const st = await loadConfigs();
+    return sendJson(res, 200, { ok: true, ...(await freepoollib.summary(st.configs)) });
+  }
+  if (p === '/api/freepool/config' && method === 'PUT') {
+    const body = await readBody(req);
+    const cfg = await freepoollib.configure(body || {});
+    return sendJson(res, 200, { ok: true, config: cfg });
+  }
+
   // ───────── 爱发电 · PRO 授权 ─────────
   if (p === '/api/afdian/status' && method === 'GET') {
     return sendJson(res, 200, { ok: true, ...(await afdianlib.status()) });
@@ -3951,7 +3989,9 @@ async function handleChatStream(req, res) {
           }
         }
         try {
+          const _t0 = Date.now();
           await PROTOCOLS[activeCfg.protocol](activeEffective, sendHistory, controller.signal, handlers);
+          freepoollib.recordSuccess(activeCfg, Date.now() - _t0, 0).catch(() => {});
           if (attempt > 0) {
             emit({
               type: 'auto_switched',
@@ -3966,6 +4006,9 @@ async function handleChatStream(req, res) {
           if (clientGone) throw err;
           // 配额超限是用户级限制，不换模型重试
           if (err?.code === 'EQUOTA') throw err;
+
+          // 记入免费池：429/402 会让该通道冷却，后续调度自动避开
+          freepoollib.recordFailure(activeCfg, err).catch(() => {});
 
           const info = retrylib.classify(err);
           const canSwitch = info.switchable && attempt < MAX_SWITCH;
@@ -3985,9 +4028,13 @@ async function handleChatStream(req, res) {
             throw e;
           }
 
-          // 挑一个还没试过的替代配置
+          // 挑一个还没试过的替代配置：优先用额度感知调度，
+          // 免费额度有限时能自动避开已冷却/已用尽的通道
           const allCfg = (await loadConfigs()).configs;
-          const alt = retrylib.pickAlternative(allCfg, activeCfg, tried);
+          const _exclude = new Set(tried);
+          _exclude.add(`${activeCfg.baseUrl}|${activeCfg.model}`);
+          let alt = await freepoollib.pick(allCfg, { exclude: _exclude }).catch(() => null);
+          if (!alt) alt = retrylib.pickAlternative(allCfg, activeCfg, tried);
 
           if (!alt) {
             const triedNames = [cfg.name, ...switchLog.map((s) => s.to)].join(' → ');

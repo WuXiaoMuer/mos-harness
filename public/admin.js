@@ -172,6 +172,7 @@
           <a data-tab="nodes">节点联邦</a>
           <a data-tab="proxy">网络代理</a>
           <a data-tab="policy">执行策略</a>
+          <a data-tab="freepool">免费额度池</a>
           <a data-tab="afdian">赞助授权</a>
         </nav>
         <div class="adm-side-foot">
@@ -196,7 +197,7 @@
     root.querySelectorAll('.adm-nav a').forEach((a) => a.classList.toggle('active', a.dataset.tab === t));
     const page = root.querySelector('#admPage');
     page.innerHTML = '';
-    const render = { overview: renderOverview, data: renderData, accounts: renderAccounts, security: renderSecurity, agents: renderAgents, embeddings: renderEmbeddings, nodes: renderNodes, proxy: renderProxy, policy: renderPolicy, afdian: renderAfdian }[t];
+    const render = { overview: renderOverview, data: renderData, accounts: renderAccounts, security: renderSecurity, agents: renderAgents, embeddings: renderEmbeddings, nodes: renderNodes, proxy: renderProxy, policy: renderPolicy, freepool: renderFreepool, afdian: renderAfdian }[t];
     render(page, force).catch((e) => page.appendChild(el('div', 'adm-err', '加载失败：' + e.message)));
   }
 
@@ -1126,6 +1127,133 @@
     reset.onclick = async () => { if (confirm('恢复默认策略？所有开关关闭、预算重置。')) { await api('/api/policy/reset', { method: 'POST' }); switchTab('policy'); } };
     actions.appendChild(save); actions.appendChild(reset);
     box.appendChild(actions);
+  }
+
+  // ───────────────────────── 免费额度池 ─────────────────────────
+  async function renderFreepool(box) {
+    const d = await api('/api/freepool');
+    box.appendChild(el('h3', null, '免费额度池'));
+    box.appendChild(el('p', 'adm-p', '免费模型的额度都很紧（OpenRouter 免费档每天 50 次、各家 Flash 也有上限），单靠一个源必然中途 429。这里把所有通道放进一个池子，按健康度调度：谁还有余量、谁更快、谁没在冷却，就先用谁。'));
+
+    // 总览
+    const g = el('div', 'adm-grid');
+    const card = (k, v, sub) => {
+      const c = el('div', 'adm-card');
+      c.appendChild(el('div', 'adm-k', k));
+      c.appendChild(el('div', 'adm-v', String(v)));
+      if (sub) c.appendChild(el('div', 'adm-sub2', sub));
+      g.appendChild(c);
+    };
+    card('通道总数', d.total);
+    card('当前可用', d.available, d.available ? '可以接活' : '全部限流/熔断');
+    card('冷却中', d.cooling);
+    card('熔断中', d.broken);
+    box.appendChild(g);
+
+    if (d.best) {
+      const b = el('div', 'adm-panel');
+      b.appendChild(el('div', 'adm-k', '当前最优通道'));
+      b.appendChild(el('div', 'adm-v', d.best.name || d.best.model));
+      b.appendChild(el('div', 'adm-m', `${d.best.baseUrl} · 评分 ${d.best.score} · 平均 ${d.best.avgLatencyMs || 0}ms`));
+      box.appendChild(b);
+    }
+
+    // 通道明细
+    const tbl = el('div', 'adm-panel');
+    tbl.appendChild(el('div', 'adm-k', '通道明细（按评分排序）'));
+    if (!d.channels.length) {
+      tbl.appendChild(el('div', 'adm-m', '还没有模型配置。先去「模型」页添加，免费通道会自动进池。'));
+    }
+    for (const ch of d.channels) {
+      const row = el('div', 'adm-row');
+      const left = el('div', 'adm-grow');
+      const title = el('div', 'adm-t', ch.name || ch.model);
+      left.appendChild(title);
+      const bits = [];
+      bits.push(ch.model);
+      if (ch.avgLatencyMs) bits.push(`~${ch.avgLatencyMs}ms`);
+      bits.push(`今日 ${ch.dayCalls} 次`);
+      if (ch.success || ch.fail) bits.push(`成功 ${ch.success} / 失败 ${ch.fail}`);
+      if (ch.r429) bits.push(`429×${ch.r429}`);
+      if (ch.r402) bits.push(`402×${ch.r402}`);
+      left.appendChild(el('div', 'adm-m', bits.join(' · ')));
+
+      // 状态与冷却原因
+      let statusText = '可用';
+      let statusCls = 'chip ok';
+      if (ch.breakerLeftMs > 0) {
+        statusText = `熔断 ${Math.ceil(ch.breakerLeftMs / 1000)}s`;
+        statusCls = 'chip danger';
+      } else if (ch.cooldownLeftMs > 0) {
+        statusText = `冷却 ${Math.ceil(ch.cooldownLeftMs / 1000)}s`;
+        statusCls = 'chip warn';
+      }
+      if (ch.lastError) left.appendChild(el('div', 'adm-m', '最近错误：' + ch.lastError.slice(0, 90)));
+      row.appendChild(left);
+
+      const sc = el('span', 'adm-m', String(ch.score));
+      sc.style.minWidth = '46px';
+      sc.style.textAlign = 'right';
+      row.appendChild(sc);
+      row.appendChild(el('span', statusCls, statusText));
+
+      const rb = el('button', 'adm-btn-ghost', '重置');
+      rb.onclick = async () => {
+        await api('/api/freepool/reset', { method: 'POST', body: JSON.stringify({ key: ch.key }) });
+        switchTab('freepool');
+      };
+      row.appendChild(rb);
+      tbl.appendChild(row);
+    }
+    box.appendChild(tbl);
+
+    // 参数
+    const cf = d.config || {};
+    const dp = el('div', 'adm-panel');
+    dp.appendChild(el('div', 'adm-k', '调度参数'));
+    const form = el('div', 'adm-form');
+    const numField = (label, key, lo, hi, hint) => {
+      const w = el('div', 'adm-field');
+      w.appendChild(el('label', null, label));
+      const i = el('input'); i.type = 'number'; i.min = lo; i.max = hi; i.value = cf[key];
+      i.oninput = () => (cf[key] = Number(i.value));
+      w.appendChild(i);
+      if (hint) w.appendChild(el('div', 'adm-m', hint));
+      form.appendChild(w);
+    };
+    numField('429 基础冷却（秒）', 'cooldown429Ms', 5, 3600, '被限流后等多久再试，之后按倍数递增');
+    numField('冷却上限（秒）', 'cooldownMaxMs', 60, 7200, '指数退避最多等到这个时间');
+    numField('熔断阈值（连败次数）', 'breakerFails', 1, 20, '连续失败这么多次就暂时踢出池子');
+    numField('熔断时长（秒）', 'breakerMs', 30, 7200, '踢出后多久放回来');
+    dp.appendChild(form);
+
+    const hint = el('div', 'adm-m', '提示：冷却时间是毫秒存的，这里填秒，保存时自动换算。');
+    dp.appendChild(hint);
+
+    const actions = el('div', 'adm-inline');
+    const save = el('button', 'adm-btn-primary', '保存参数');
+    save.onclick = async () => {
+      await api('/api/freepool/config', {
+        method: 'PUT',
+        body: JSON.stringify({
+          cooldown429Ms: cf.cooldown429Ms * 1000,
+          cooldownMaxMs: cf.cooldownMaxMs * 1000,
+          breakerFails: cf.breakerFails,
+          breakerMs: cf.breakerMs * 1000,
+        }),
+      });
+      switchTab('freepool');
+    };
+    const resetAll = el('button', 'adm-btn-ghost', '全部重置');
+    resetAll.onclick = async () => {
+      if (confirm('清空所有通道的健康记录？冷却和熔断都会解除。')) {
+        await api('/api/freepool/reset', { method: 'POST', body: '{}' });
+        switchTab('freepool');
+      }
+    };
+    actions.appendChild(save); actions.appendChild(resetAll);
+    dp.appendChild(actions);
+    box.appendChild(dp);
   }
 
   // ───────────────────────── 赞助授权（爱发电）─────────────────────────

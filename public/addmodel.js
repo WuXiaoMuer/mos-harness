@@ -80,6 +80,46 @@
       noKey: true,
     },
     {
+      id: 'openrouter',
+      name: 'OpenRouter 免费',
+      icon: '🆓',
+      baseUrl: 'https://openrouter.ai/api',
+      protocol: 'openai-chat',
+      models: [
+        'nvidia/nemotron-3.5-lightning:free',
+        'nvidia/nemotron-3.5-super-vl:free',
+        'google/gemma-4-31b-it:free',
+        'meta/muse-ember-1.1:free',
+        'openrouter/free',
+      ],
+      hint: '免费模型池，每天 50 次；额度紧，建议配合「免费额度池」多通道调度',
+      keyHint: 'sk-or-v1-...',
+      freeDailyBudget: 50,
+      free: true,
+    },
+    {
+      id: 'zhipu',
+      name: '智谱 GLM 免费',
+      icon: '🆓',
+      baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+      protocol: 'openai-chat',
+      models: ['glm-4.7-flash', 'glm-4-flash'],
+      hint: 'GLM-Flash 系列免费额度，推理模型注意 max_tokens ≥ 2048',
+      keyHint: 'xxxxx.xxxxx',
+      free: true,
+    },
+    {
+      id: 'gemini',
+      name: 'Gemini 免费档',
+      icon: '🆓',
+      baseUrl: 'https://generativelanguage.googleapis.com',
+      protocol: 'gemini',
+      models: ['gemini-flash-latest', 'gemini-3-flash-preview'],
+      hint: '免费档有每分钟/每天限额；部分地区需要代理',
+      keyHint: 'AIza... 或 AQ....',
+      free: true,
+    },
+    {
       id: 'custom',
       name: '自定义中转',
       icon: '⚙',
@@ -157,6 +197,9 @@
             draft.fetchedModels = [];
             draft.fetchState = 'idle';
             draft.testState = 'idle';
+            // 免费通道自动带额度标记，进「免费额度池」参与调度
+            draft.free = !!p.free;
+            draft.freeDailyBudget = p.freeDailyBudget || 0;
             render(key, box);
           };
           grid.appendChild(card);
@@ -371,6 +414,8 @@
               contextBudget: Number(draft.contextBudget) || 24000,
               reasoningEffort: draft.reasoningEffort,
               systemPrompt: draft.systemPrompt,
+              free: !!draft.free,
+              freeDailyBudget: Number(draft.freeDailyBudget) || 0,
             });
             // 激活它
             if (j.config?.id) {
