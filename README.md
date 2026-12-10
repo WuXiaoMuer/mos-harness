@@ -23,6 +23,17 @@ node server.js --open  # 启动并自动开浏览器
 
 改端口：`set PORT=9000 && node server.js`
 
+## 交付：解决方案包
+
+把一个能用的 AI 助手打成一个 `.moss` 文件，对方一条命令部署：
+
+```bash
+node moss-deploy.js examples/code-reviewer.moss
+```
+
+`examples/` 下有代码审查、技术文档、数据分析三个可直接用的样板。
+详见 [FDE.md](FDE.md)。
+
 ## Harness 执行器
 
 设置 → 工具与数据 → **Agent 执行器**，或直接调接口：

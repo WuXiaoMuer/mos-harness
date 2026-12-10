@@ -1,6 +1,6 @@
 {
   "name": "mos-harness",
-  "version": "1.4.1",
+  "version": "1.6.0",
   "description": "魔思 MOS：本地任务图智能体执行器，零依赖，单文件可执行",
   "main": "server.js",
   "scripts": {

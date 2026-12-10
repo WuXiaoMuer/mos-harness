@@ -54,7 +54,9 @@ async function expectErr(fn, status) { try { await fn(); return null; } catch (e
   const fakeKB = { docs: [{ id: 'd1', name: '手册.md', type: 'md', meta: {}, chunks: [{ text: '第一段' }, { text: '第二段' }] }, { id: 'd2', name: '无关.txt', type: 'txt', meta: {}, chunks: [{ text: 'x' }] }] };
   await A.update('agent_test', { kbDocs: ['d1'] });
   const pack = await A.exportPack('agent_test', { description: '测试包', includeTools: true, tools: ['fs_read'], secret: 's3cret' }, { loadKB: async () => fakeKB });
-  t('包格式', pack.format === 'moss-agent-pack' && pack.version === 1);
+  t('包格式', pack.format === 'moss-agent-pack' && pack.version === A.PACK_VERSION);
+  t('声明最低版本', typeof pack.requires?.minVersion === 'string' && pack.requires.minVersion.length > 0, pack.requires);
+  t('声明特性', Array.isArray(pack.requires?.features) && pack.requires.features.includes('kb-binding'), pack.requires?.features);
   t('包含 agent', pack.agent.name === '测试助手' && pack.agent.id === undefined);
   t('只含绑定的 1 份文档', pack.knowledge.length === 1 && pack.knowledge[0].name === '手册.md');
   t('文档正文拼接', pack.knowledge[0].text === '第一段\n第二段');
@@ -74,6 +76,22 @@ async function expectErr(fn, status) { try { await fn(); return null; } catch (e
   t('导入成功', imp.agent.name === '测试助手' && imp.agent.id !== 'agent_test');
   t('导入 1 份文档并绑定', imp.kbDocs === 1 && imp.agent.kbDocs[0] === 'new_手册.md');
   t('导入的为自定义', imp.agent.builtin === false);
+  t('返回兼容性信息', imp.compat && imp.compat.ok === true, imp.compat);
+
+  console.log('【5.5】版本兼容');
+  t('版本比较 1.10 > 1.9', A.versionGte('1.10.0', '1.9.0'));
+  t('版本比较 1.5 < 1.6', !A.versionGte('1.5.0', '1.6.0'));
+  t('版本相等', A.versionGte('1.6.0', '1.6.0'));
+  let cc = A.checkCompat({ version: 99 });
+  t('包格式过新 → 拒绝', cc.ok === false && /只支持到 v/.test(cc.error), cc);
+  cc = A.checkCompat({ version: A.PACK_VERSION, requires: { minVersion: '99.0.0' } });
+  t('minVersion 过高 → 拒绝', cc.ok === false && /要求 MOS ≥/.test(cc.error), cc);
+  cc = A.checkCompat({ version: A.PACK_VERSION, requires: { minVersion: '0.1.0', features: ['weird'] } });
+  t('未知特性 → 警告但可导入', cc.ok === true && /未知特性/.test(cc.warn || ''), cc);
+  cc = A.checkCompat({ version: 1 });
+  t('旧包格式 → 允许（向后兼容）', cc.ok === true, cc);
+  e = await expectErr(() => A.importPack({ format: 'moss-agent-pack', version: 99, agent: { name: 'x' } }, deps), 409);
+  t('格式过新的包 importPack 拒绝 409', e && e.status === 409);
 
   console.log('【6】应用到请求');
   const allTools = [{ type: 'function', function: { name: 'fs_read' } }, { type: 'function', function: { name: 'shell_exec' } }, { type: 'function', function: { name: 'net_fetch' } }];
