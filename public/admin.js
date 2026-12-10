@@ -39,15 +39,28 @@
   let loginMask = null;
   let loginCallbacks = [];
 
+  /**
+   * 打开登录框。
+   * @param {Function} [onOk] 登录成功后的回调
+   * @returns {Promise} 登录成功时 resolve，被关闭时也 resolve（避免调用方永久挂起）
+   */
   function openLogin(onOk) {
-    if (onOk) loginCallbacks.push(onOk);
+    // 统一用 Promise 返回：调用方 await 它，登录完成后才继续。
+    // 之前遮罩已存在时直接 return loginMask（非 Promise），
+    // 调用方的 await 立刻返回、token 还是空的，于是又报"未登录"。
+    const done = new Promise((resolve) => {
+      const cb = (payload) => {
+        try { if (onOk) onOk(payload); } finally { resolve(payload); }
+      };
+      loginCallbacks.push(cb);
+    });
 
-    // 已经开着：把现有框提到最前，聚焦密码框，直接返回
+    // 已经开着：提到最前、聚焦密码框，回调已入队，等它完成
     if (loginMask && document.body.contains(loginMask)) {
       loginMask.style.zIndex = '400';
       const pw0 = loginMask.querySelector('input[type=password]');
       if (pw0) setTimeout(() => pw0.focus(), 0);
-      return loginMask;
+      return done;
     }
 
     // 清掉可能残留的孤儿遮罩（异常路径留下的）
@@ -111,8 +124,11 @@
       loginMask = null;
       mask.remove();
       // 有等待方（被 401 拦下的请求）就全部回调，否则默认打开总览
-      if (cbs.length) cbs.forEach((cb) => { try { cb(payload); } catch { /* 单个回调失败不影响其他 */ } });
-      else open('overview');
+      if (cbs.length) {
+        cbs.forEach((cb) => { try { cb(payload); } catch { /* 单个回调失败不影响其他 */ } });
+      } else {
+        open('overview');
+      }
     };
     const submit = async () => {
       err.style.display = 'none';
@@ -145,13 +161,18 @@
     mask.appendChild(box);
     mask.onclick = (e) => {
       if (e.target === mask) {
+        // 用户主动关掉：把等待方也 resolve 掉（传 null 表示没登录），
+        // 否则 app.js 里 await 登录的那个请求会永久挂住。
+        const cbs = loginCallbacks.slice();
+        loginCallbacks = [];
         loginMask = null;
-        loginCallbacks = [];     // 关闭即放弃所有等待方，避免回调悬挂
         mask.remove();
+        cbs.forEach((cb) => { try { cb(null); } catch { /* ignore */ } });
       }
     };
     document.body.appendChild(mask);
     u.focus();
+    return done;
   }
 
   // ───────────────────────── 骨架 ─────────────────────────
