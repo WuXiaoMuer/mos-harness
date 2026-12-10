@@ -280,6 +280,45 @@
     state.theme = dark ? 'mos-slate' : 'moss-light';
     state.autoDark = true;
     commit();
+    watchSystem();
+  }
+
+  /**
+   * 跟随系统深浅：真正注册监听器。
+   * 之前只记录了 autoDark=true，却没监听变化，
+   * 导致系统切到深色时页面纹丝不动 —— 开关形同虚设。
+   */
+  let sysWatcher = null;
+  function watchSystem() {
+    if (typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    if (sysWatcher) {
+      // 已挂过就不再重复注册
+      return;
+    }
+    sysWatcher = (e) => {
+      if (!state.autoDark) return;
+      state.theme = e.matches ? 'mos-slate' : 'moss-light';
+      save();
+      apply();
+    };
+    if (mq.addEventListener) mq.addEventListener('change', sysWatcher);
+    else if (mq.addListener) mq.addListener(sysWatcher);   // 老浏览器
+  }
+
+  function unwatchSystem() {
+    if (!sysWatcher) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    if (mq.removeEventListener) mq.removeEventListener('change', sysWatcher);
+    else if (mq.removeListener) mq.removeListener(sysWatcher);
+    sysWatcher = null;
+  }
+
+  /** 关闭跟随时停掉监听 */
+  function stopFollowSystem() {
+    state.autoDark = false;
+    unwatchSystem();
+    commit();
   }
 
   function resetAll() {
@@ -408,10 +447,7 @@
         const s2 = section(box, '深浅');
         switchCtl(s2, '跟随系统深浅', '系统切换深色 / 浅色时自动换主题', () => state.autoDark, (v) => {
           if (v) followSystem();
-          else {
-            state.autoDark = false;
-            commit();
-          }
+          else stopFollowSystem();
         });
       }
 
@@ -670,11 +706,8 @@
     if (localStorage.getItem(SIDEBAR_KEY) === '1') setSidebarCollapsed(true);
     apply();
 
-    try {
-      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-        if (state.autoDark) followSystem();
-      });
-    } catch {}
+    // 之前保存过"跟随系统"的话，恢复监听
+    if (state.autoDark) watchSystem();
 
     const btn = $('btnTheme');
     if (btn) btn.onclick = () => openThemePanel();

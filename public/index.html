@@ -6,6 +6,25 @@
 <meta name="theme-color" content="#0d0f14" />
 <meta name="moss-version" content="1.6.0" />
 <title>MOS 魔思</title>
+<!--
+  主题预置：必须在样式表之前执行，否则首帧会先渲染默认深色再跳到用户选的主题（闪白/闪黑）。
+  这里只读 localStorage 里的 theme 字段，不依赖 theme.js 加载。
+-->
+<script>
+(function () {
+  try {
+    var raw = localStorage.getItem('moss-chat-theme');
+    var st = raw ? JSON.parse(raw) : {};
+    var id = st.theme || 'mos-slate';
+    var LIGHT = { 'moss-light': 1, 'lavender-light': 1, 'warm-light': 1 };
+    document.documentElement.setAttribute('data-theme', id);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = LIGHT[id] ? '#f7f8fa' : '#0b0d12';
+    // 让 CSS 在首帧就知道是深还是浅，避免 :root 默认值造成的闪烁
+    if (LIGHT[id]) document.documentElement.classList.add('boot-light');
+  } catch (e) { /* localStorage 不可用时用默认主题 */ }
+})();
+</script>
 <link rel="icon" href="/logo.svg" type="image/svg+xml" />
 <link rel="alternate icon" href="/favicon.png" />
 <link rel="apple-touch-icon" href="/favicon.png" />
