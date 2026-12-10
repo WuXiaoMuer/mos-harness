@@ -34,8 +34,27 @@
   let tab = 'overview';
 
   // ───────────────────────── 登录 ─────────────────────────
+  // 单例：页面加载时多个 API 并发 401，会各自调 login()，
+  // 不去重就会叠出多个登录框 —— 看起来只有一个，输入却落在下层框里。
+  let loginMask = null;
+  let loginCallbacks = [];
+
   function openLogin(onOk) {
+    if (onOk) loginCallbacks.push(onOk);
+
+    // 已经开着：把现有框提到最前，聚焦密码框，直接返回
+    if (loginMask && document.body.contains(loginMask)) {
+      loginMask.style.zIndex = '400';
+      const pw0 = loginMask.querySelector('input[type=password]');
+      if (pw0) setTimeout(() => pw0.focus(), 0);
+      return loginMask;
+    }
+
+    // 清掉可能残留的孤儿遮罩（异常路径留下的）
+    document.querySelectorAll('.adm-mask').forEach((m) => m.remove());
+
     const mask = el('div', 'adm-mask');
+    loginMask = mask;
     const box = el('div', 'adm-login');
     box.appendChild(el('div', 'adm-brand', 'MOS 魔思 · 后台'));
     box.appendChild(el('div', 'adm-sub', '多用户模式已开启，请登录'));
@@ -86,8 +105,20 @@
     box.appendChild(err);
 
     const btn = el('button', 'adm-btn-primary', '登录');
+    const finish = (payload) => {
+      const cbs = loginCallbacks.slice();
+      loginCallbacks = [];
+      loginMask = null;
+      mask.remove();
+      // 有等待方（被 401 拦下的请求）就全部回调，否则默认打开总览
+      if (cbs.length) cbs.forEach((cb) => { try { cb(payload); } catch { /* 单个回调失败不影响其他 */ } });
+      else open('overview');
+    };
     const submit = async () => {
       err.style.display = 'none';
+      // 防重复提交：回车 + 点击同时触发时只发一次
+      if (btn.disabled) return;
+      btn.disabled = true;
       try {
         const r = await fetch('/api/auth/login', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -96,22 +127,29 @@
         const j = await r.json();
         if (!r.ok) throw new Error(j.error || '登录失败');
         localStorage.setItem('moss-token', j.token);
-        mask.remove();
-        onOk ? onOk(j) : open('overview');
+        finish(j);
       } catch (e) {
         err.textContent = e.message; err.style.display = 'block';
+        btn.disabled = false;
         loadCaptcha();   // 验证码一次性，失败必须换
       }
     };
     btn.onclick = submit;
-    pw.onkeydown = (e) => e.key === 'Enter' && submit();
-    cinput.onkeydown = (e) => e.key === 'Enter' && submit();
+    pw.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
+    cinput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
+    u.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); pw.focus(); } };
     box.appendChild(btn);
 
     const hint = el('div', 'adm-hint', '默认单机模式无需登录。若需多人使用，在「账户」页开启多用户。');
     box.appendChild(hint);
     mask.appendChild(box);
-    mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
+    mask.onclick = (e) => {
+      if (e.target === mask) {
+        loginMask = null;
+        loginCallbacks = [];     // 关闭即放弃所有等待方，避免回调悬挂
+        mask.remove();
+      }
+    };
     document.body.appendChild(mask);
     u.focus();
   }
