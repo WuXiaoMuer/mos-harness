@@ -76,13 +76,37 @@ curl -H 'Host: 49.235.135.53' http://127.0.0.1/api/auth/status
 
 ## 六、更新代码
 
-```bash
-# 本地改完后，传需要更新的文件
-scp server.js tx-cloud:/opt/mos/server.js
-scp -r lib tx-cloud:/opt/mos/
-scp -r public tx-cloud:/opt/mos/
+**用安全部署脚本，不要手工 scp 整个目录。**
 
+手工 `scp -r .` 会把 `data/configs.json`（含 API Key）和 `.env`
+（含各种 Token）一起传上去。2026-12 就出过一次这样的事故。
+
+```bash
+# 先干跑，看会传哪些文件
+node build/safe-deploy.js --host tx-cloud --dest /opt/mos --dry-run
+
+# 确认无误再真传
+node build/safe-deploy.js --host tx-cloud --dest /opt/mos
+
+# 重启
 ssh tx-cloud "sudo systemctl restart mos"
+```
+
+脚本行为：
+
+- **白名单**：只同步 `server.js`、`lib/`、`public/`、`build/`、`test/`、
+  `docs/`、`examples/`、`package.json`、`assets.js`、`moss-deploy.js`
+- **黑名单兜底**：`data/`、`.env*`、`*.log`、`*.key`、`*.pem`、
+  `configs.json`、`users.json` 等一律跳过
+- **密钥扫描**：同步前逐行扫 `sk-*`、`sk-or-v1-*`、`AQ.*`、智谱格式、
+  `ghp_*`、`AKIA*`，发现就中止并指出文件与行号
+- **不碰 data/**：服务器上已有的数据、账户、会话全部保留
+
+只改个别文件时可以继续用 scp，但**只传明确的文件名**，不要传目录：
+
+```bash
+scp server.js tx-cloud:/opt/mos/server.js
+scp lib/freepool.js tx-cloud:/opt/mos/lib/freepool.js
 ```
 
 改 `data/` 前先备份：
@@ -90,6 +114,30 @@ ssh tx-cloud "sudo systemctl restart mos"
 ```bash
 ssh tx-cloud "cp -a /opt/mos/data /opt/mos/data.bak-\$(date +%s)"
 ```
+
+## 六点五、服务器上不放密钥
+
+服务器的 `.env` 只保留运行必需项（`PORT`、`HOST`、`MOSS_CHAT_RELEASE`、
+`MOS_AGENT_MAX_CALLS`），**不存任何模型 API Key**。
+
+原因：
+
+- 模型 Key 属于使用者，应该由使用者在「模型」页面自己添加，
+  存在 `data/configs.json`，各账号隔离
+- 服务器被入侵时，`.env` 是最容易被翻的地方
+- 本地测试用的 Key 不该跟着部署跑
+
+注意 `server.js` 有一条迁移逻辑：启动时会把 `.env` 里
+`MOSS_API_KEY` / `MOYUHUT_API_KEY` 回填到对应 `baseUrl` 的空 Key 配置上。
+所以**改完 `.env` 要顺手清一遍 `configs.json`**，否则重启后又被填回去。
+
+检查服务器有没有残留密钥：
+
+```bash
+ssh tx-cloud "find /opt/mos -type f | grep -v node_modules | xargs grep -lE 'sk-[a-zA-Z0-9]{20,}'"
+```
+
+输出为空才算干净。
 
 ## 七、回滚
 

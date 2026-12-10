@@ -12,6 +12,7 @@
     "test:all": "node test/run.js --all",
     "test:one": "node test/run.js --all",
     "audit:secrets": "node build/audit-secrets.js",
+    "deploy:safe": "node build/safe-deploy.js",
     "icons": "python build/make_icons.py",
     "build": "node build/build.js",
     "build:all": "node build/build.js --all"
