@@ -36,6 +36,7 @@ const agentslib = require('./lib/agents');
 const fedlib = require('./lib/federation');
 const policylib = require('./lib/policy');
 const afdianlib = require('./lib/afdian');
+const captchalib = require('./lib/captcha');
 let reindexJob = null;
 const { createHarness } = require('./lib/harness');
 const { callModel: harnessCallModel } = require('./lib/modelcall');
@@ -1632,6 +1633,11 @@ function etagOf(buf, suffix = '') {
   return '"' + crypto.createHash('sha1').update(buf).digest('base64url').slice(0, 20) + suffix + '"';
 }
 
+// 真实版本号：前端 meta、关于面板、节点上报统一取这里
+const VERSION = (() => {
+  try { return require('./package.json').version || '0.0.0'; } catch { return '0.0.0'; }
+})();
+
 async function readStatic(clean) {
   // 1) 打包模式：assets.js 已把文件嵌进 exe
   if (EMBEDDED_MODE) {
@@ -1687,6 +1693,20 @@ async function serveStatic(req, res, pathname) {
     const code = e.statusCode || 404;
     res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' }).end(code === 403 ? 'forbidden' : '404 Not Found');
     return;
+  }
+
+  // index.html 注入真实版本号：避免 meta 里的版本与 package.json 脱节
+  if (clean === '/index.html') {
+    const src = entry.buf.toString('utf8');
+    const injected = src.replace(
+      /(<meta name="moss-version" content=")[^"]*(")/,
+      `$1${VERSION}$2`,
+    );
+    if (injected !== src) {
+      entry.buf = Buffer.from(injected, 'utf8');
+      entry.etag = etagOf(entry.buf);
+      entry.gz = null;
+    }
   }
 
   // 文本资源走 gzip（结果缓存，不重复压缩）
@@ -1751,6 +1771,7 @@ async function handleApi(req, res, url) {
     path.startsWith('/api/auth/') ||
     path.startsWith('/api/remote/') ||   // 远程 API 用自己的 x-remote-token 鉴权
     path === '/api/afdian/webhook' ||    // 爱发电用自己的 token 校验
+    path === '/api/auth/captcha' ||      // 验证码本身不需要登录
     FED_REMOTE.test(path) ||              // 联邦远端端点用自己的 X-Fed-Token 鉴权
     path === '/api/release' ||
     path === '/api/health' ||
@@ -1790,8 +1811,21 @@ async function handleApi(req, res, url) {
       mode: req.authMode,
     });
   }
+  if (p === '/api/auth/captcha' && method === 'GET') {
+    const ip = req.socket.remoteAddress || '';
+    const r = captchalib.issue(ip);
+    if (!r.ok) return sendJson(res, 429, { ok: false, error: r.error });
+    return sendJson(res, 200, { ok: true, id: r.id, svg: r.svg, expiresIn: r.expiresIn });
+  }
   if (p === '/api/auth/login' && method === 'POST') {
     const body = await readBody(req);
+    // 多用户模式下强制图形验证码：挡住脚本暴力尝试
+    if (authlib.statusOf()) {
+      const v = captchalib.verify(body.captchaId, body.captcha);
+      if (!v.ok) {
+        return sendJson(res, 400, { ok: false, error: v.error, needCaptcha: true });
+      }
+    }
     try {
       const r = await authlib.login(body, { ua: req.headers['user-agent'], ip: req.socket.remoteAddress });
       return sendJson(res, 200, { ok: true, ...r });
@@ -1806,6 +1840,8 @@ async function handleApi(req, res, url) {
   }
   if (p === '/api/auth/register' && method === 'POST') {
     const body = await readBody(req);
+    const v = captchalib.verify(body.captchaId, body.captcha);
+    if (!v.ok) return sendJson(res, 400, { ok: false, error: v.error, needCaptcha: true });
     try {
       const user = await authlib.register(body);
       if (body.invite) await authlib.useInvite(body.invite).catch(() => {});

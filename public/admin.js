@@ -48,6 +48,40 @@
     const pw = el('input'); pw.type = 'password'; pw.autocomplete = 'current-password'; fp.appendChild(pw);
     box.appendChild(fu); box.appendChild(fp);
 
+    // 图形验证码
+    const fc = el('div', 'adm-field');
+    fc.appendChild(el('label', null, '验证码'));
+    const crow = el('div', 'adm-captcha');
+    const cimg = el('div', 'adm-captcha-img');
+    const cinput = el('input');
+    cinput.placeholder = '输入图中字符';
+    cinput.autocomplete = 'off';
+    cinput.maxLength = 8;
+    const crefresh = el('button', 'adm-btn-ghost', '换一张');
+    crefresh.type = 'button';
+    crow.appendChild(cimg); crow.appendChild(cinput); crow.appendChild(crefresh);
+    fc.appendChild(crow);
+    box.appendChild(fc);
+
+    let captchaId = '';
+    const loadCaptcha = async () => {
+      cimg.innerHTML = '<span class="adm-m">加载中…</span>';
+      try {
+        const r = await fetch('/api/auth/captcha');
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.error || '获取失败');
+        captchaId = j.id;
+        cimg.innerHTML = j.svg;
+        cinput.value = '';
+      } catch (e) {
+        cimg.innerHTML = '';
+        cimg.appendChild(el('span', 'adm-err', '验证码加载失败：' + e.message));
+      }
+    };
+    crefresh.onclick = loadCaptcha;
+    cimg.onclick = loadCaptcha;
+    loadCaptcha();
+
     const err = el('div', 'adm-err'); err.style.display = 'none';
     box.appendChild(err);
 
@@ -55,16 +89,23 @@
     const submit = async () => {
       err.style.display = 'none';
       try {
-        const r = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u.value.trim(), password: pw.value }) });
+        const r = await fetch('/api/auth/login', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: u.value.trim(), password: pw.value, captchaId, captcha: cinput.value.trim() }),
+        });
         const j = await r.json();
         if (!r.ok) throw new Error(j.error || '登录失败');
         localStorage.setItem('moss-token', j.token);
         mask.remove();
         onOk ? onOk(j) : open('overview');
-      } catch (e) { err.textContent = e.message; err.style.display = 'block'; }
+      } catch (e) {
+        err.textContent = e.message; err.style.display = 'block';
+        loadCaptcha();   // 验证码一次性，失败必须换
+      }
     };
     btn.onclick = submit;
     pw.onkeydown = (e) => e.key === 'Enter' && submit();
+    cinput.onkeydown = (e) => e.key === 'Enter' && submit();
     box.appendChild(btn);
 
     const hint = el('div', 'adm-hint', '默认单机模式无需登录。若需多人使用，在「账户」页开启多用户。');

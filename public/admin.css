@@ -287,3 +287,16 @@
   background: var(--a-bg); border: 1px solid var(--line); border-radius: 2px;
   color: var(--a-text2); overflow-x: auto; white-space: pre;
 }
+
+/* 登录验证码 */
+.adm-captcha { display: flex; align-items: center; gap: 8px; }
+.adm-captcha-img {
+  flex: 0 0 auto; height: 48px; min-width: 160px;
+  border: 1px solid var(--line); border-radius: 2px;
+  overflow: hidden; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  background: #0b1015;
+}
+.adm-captcha-img svg { display: block; }
+.adm-captcha input { flex: 1; min-width: 0; }
+.adm-captcha .adm-btn-ghost { flex: 0 0 auto; white-space: nowrap; }

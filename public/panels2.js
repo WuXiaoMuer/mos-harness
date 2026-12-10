@@ -563,7 +563,8 @@
         const h = el('div', null, 'MOS 魔思');
         h.style.cssText = 'font-size:22px;font-weight:650;margin-bottom:6px';
         hero.appendChild(h);
-        const v = el('div', null, 'v1.4.1');
+        const _mv = (document.querySelector('meta[name="moss-version"]') || {}).content || '';
+        const v = el('div', null, _mv ? 'v' + _mv : '');
         v.style.cssText = 'font-size:12px;color:var(--muted);font-family:var(--mono)';
         hero.appendChild(v);
         box.appendChild(hero);
