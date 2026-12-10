@@ -162,6 +162,34 @@ T.init({ registry: reg, hooks });
   t('有目录', typeof st.dir === 'string' && st.dir.length > 0);
   t('有计数', typeof st.count === 'number' && st.count > 0, st.count);
 
+  console.log('\n【17】沙箱 sys 对象');
+  const sysTool = await T.forge({
+    name: 'sys_probe',
+    desc: '读系统信息',
+    code: `return { platform: sys.platform, cpus: sys.cpus(), up: sys.uptime() > 0 };`,
+    args: {},
+    danger: 'safe',
+    example: {},
+  });
+  t('sys 工具造成功', sysTool.ok === true, sysTool.errors);
+  const sysOut = JSON.parse(sysTool.test.output);
+  t('platform 有值', typeof sysOut.platform === 'string' && sysOut.platform.length > 0, sysOut);
+  t('cpus 是正数', sysOut.cpus > 0, sysOut);
+  t('uptime 可用', sysOut.up === true, sysOut);
+
+  console.log('\n【18】require 仍然被拦');
+  const reqTool = await T.forge({
+    name: 'req_probe',
+    desc: '试 require',
+    code: `const os = require('os'); return os.platform();`,
+    args: {},
+    danger: 'safe',
+  });
+  t('require 被拒', reqTool.ok === false, reqTool.stage);
+  t('阶段是 scan', reqTool.stage === 'scan', reqTool.stage);
+
+  await T.remove('sys_probe');
+
   fs.rmSync(TMP, { recursive: true, force: true });
   console.log(`\n${'═'.repeat(46)}\n  通过 ${pass} / 失败 ${fail}\n${'═'.repeat(46)}`);
   process.exit(fail ? 1 : 0);

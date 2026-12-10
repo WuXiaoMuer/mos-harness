@@ -175,6 +175,41 @@ module.exports = {
   t('统计已加载数', typeof st.installed === 'number');
   t('统计工具数', typeof st.tools === 'number');
 
+  console.log('\n【16】install 后立刻可用');
+  const ins2 = await P.install({
+    manifest: { id: 'instant', name: '即装即用', version: '1.0.0', permissions: [] },
+    code: `module.exports = { tools: [{ name: 'instant_ping', desc: 'pong', async run() { return 'pong'; } }] };`,
+  });
+  t('返回已注册工具名', Array.isArray(ins2.tools) && ins2.tools.includes('instant_ping'), ins2);
+  t('注册表里能查到', !!reg.get('instant_ping'));
+  t('无加载错误', !ins2.loadError, ins2.loadError);
+  const call = await reg.get('instant_ping').run({});
+  t('能直接调用', call === 'pong', call);
+
+  console.log('\n【17】hooks 支持对象写法');
+  let fired = 0;
+  const ins3 = await P.install({
+    manifest: { id: 'hookobj', name: '对象钩子', version: '1.0.0', permissions: [] },
+    code: `module.exports = { tools: [], hooks: { 'test.point': () => { return 1; } } };`,
+  });
+  t('对象钩子被识别', ins3.hooks === 1, ins3);
+  hooks.on('test.point', () => { fired++; });
+  await hooks.emitPoint('test.point', {});
+  t('钩子可触发', fired === 1, fired);
+
+  console.log('\n【18】加载失败不影响安装');
+  const ins4 = await P.install({
+    manifest: { id: 'broken', name: '坏插件', version: '1.0.0', permissions: [] },
+    code: 'module.exports = { tools: [ { name: "no_run" } ] };',
+  });
+  t('安装本身成功', ins4.id === 'broken');
+  t('没有注册工具', ins4.tools.length === 0, ins4.tools);
+
+  await P.remove('instant');
+  await P.remove('hookobj');
+  await P.remove('broken');
+  t('清理干净', !reg.get('instant_ping'));
+
   fs.rmSync(TMP, { recursive: true, force: true });
   console.log(`\n${'═'.repeat(46)}\n  通过 ${pass} / 失败 ${fail}\n${'═'.repeat(46)}`);
   process.exit(fail ? 1 : 0);
