@@ -233,6 +233,7 @@ mos-harness/
 ├── HARNESS.md            Harness 使用说明
 ├── AGENT-EXECUTOR.md     执行器架构与事件协议
 ├── FREEPOOL.md           免费额度池：多通道调度与自动切换
+├── OPENCODE.md           OpenCode 免费模型接入（本机 CLI 桥接）
 ├── DEPLOY.md             服务器部署（systemd + Caddy）
 ├── test.js               端到端测试（21 项）
 ├── test-lib.js           lib 单元测试（42 项）

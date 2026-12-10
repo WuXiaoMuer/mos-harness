@@ -120,6 +120,18 @@
       free: true,
     },
     {
+      id: 'opencode',
+      name: 'OpenCode 免费',
+      icon: '🆓',
+      baseUrl: 'opencode',
+      protocol: 'opencode',
+      models: [],
+      hint: '本机 opencode 自带免费模型，额度独立、无需 Key；一键导入后自动进免费池',
+      keyHint: '无需 Key',
+      noKey: true,
+      free: true,
+    },
+    {
       id: 'custom',
       name: '自定义中转',
       icon: '⚙',
@@ -188,7 +200,7 @@
           hint.style.cssText = 'font-size:11px;color:var(--muted);line-height:1.5';
           card.appendChild(hint);
 
-          card.onclick = () => {
+          card.onclick = async () => {
             draft.provider = p.id;
             draft.baseUrl = p.baseUrl;
             draft.protocol = p.protocol;
@@ -200,6 +212,32 @@
             // 免费通道自动带额度标记，进「免费额度池」参与调度
             draft.free = !!p.free;
             draft.freeDailyBudget = p.freeDailyBudget || 0;
+
+            // opencode 特殊：不是填 Key，而是探测本机安装并一键导入全部免费模型
+            if (p.id === 'opencode') {
+              try {
+                const st = await api('GET', '/api/opencode/status');
+                if (!st.installed) {
+                  alert('本机未安装 opencode。\n\n先执行：npm i -g opencode-ai\n装好后重试。');
+                  return;
+                }
+                const n = st.free ? st.free.length : 0;
+                if (!n) {
+                  alert('opencode 已安装，但没有发现免费模型。');
+                  return;
+                }
+                if (!confirm(`检测到 opencode，有 ${n} 个免费模型。\n\n全部导入？（额度独立，无需 Key）`)) return;
+                const r = await api('POST', '/api/opencode/import', {});
+                alert(`已导入 ${r.added} 个免费模型。\n它们会自动进入「免费额度池」参与调度。`);
+                if (onDone) onDone();
+                P.drawer.close();
+                return;
+              } catch (e) {
+                alert('导入失败：' + e.message);
+                return;
+              }
+            }
+
             render(key, box);
           };
           grid.appendChild(card);

@@ -30,6 +30,7 @@ const docslib = require('./lib/docs');
 const { TaskTrace, saveTask, extractFiles } = require('./lib/tasks');
 const retrylib = require('./lib/retry');
 const freepoollib = require('./lib/freepool');
+const opencodelib = require('./lib/opencode');
 const guard = require('./lib/guard');
 const authlib = require('./lib/auth');
 const emblib = require('./lib/embeddings');
@@ -1260,7 +1261,26 @@ const PROTOCOLS = {
   'openai-responses': callResponses,
   'anthropic-messages': callAnthropic,
   gemini: callGemini,
+  // opencode 免费模型：走本机 `opencode run`，把它的 JSON 事件流翻译成统一格式。
+  // 免费模型只能通过 opencode 客户端调用，直连其推理网关会 FreeUsageLimitError。
+  opencode: callOpencodeProtocol,
 };
+
+/** opencode 协议：包装成和其他协议一致的签名 */
+async function callOpencodeProtocol(cfg, messages, signal, handlers = {}) {
+  const r = await opencodelib.callOpencode(cfg, messages, signal, handlers);
+  // opencode 自己执行工具并给出结果，MOS 侧不再重复执行，
+  // 所以不返回 toolCalls 让上层跑工具循环，而是把结果并入内容。
+  if (r.toolCalls && r.toolCalls.length) {
+    const notes = r.toolCalls
+      .filter((t) => t.result)
+      .map((t) => `\n\n<tool ${t.name}>\n${String(t.result).slice(0, 4000)}\n</tool>`)
+      .join('');
+    if (notes) handlers.onDelta?.(notes);
+  }
+  if (r.usage) handlers.onUsage?.(r.usage);
+  return { content: r.content, reasoning: r.reasoning, toolCalls: [], usage: r.usage };
+}
 
 /**
  * 带自动降级的原始消息调用（工具循环用）
@@ -3285,6 +3305,66 @@ async function handleAgentResume(req, res) {
     return sendJson(res, 200, { ok: true, config: cfg });
   }
 
+  // ───────── OpenCode 免费模型 ─────────
+  // opencode 自带一批免费模型，额度独立于 OpenRouter 等，且不需要用户自备 Key。
+  // 只能通过本机 `opencode run` 调用，所以这里做探测 + 一键导入。
+  if (p === '/api/opencode/status' && method === 'GET') {
+    const ok = opencodelib.available();
+    let models = [];
+    if (ok) {
+      try { models = await opencodelib.listModels(); } catch { models = []; }
+    }
+    const free = models.filter((m) => /free|pickle/i.test(m));
+    return sendJson(res, 200, {
+      ok: true,
+      installed: ok,
+      bin: ok ? opencodelib.findBinary() : '',
+      total: models.length,
+      free,
+      models,
+    });
+  }
+  if (p === '/api/opencode/import' && method === 'POST') {
+    if (!opencodelib.available()) {
+      return sendJson(res, 400, { ok: false, error: '本机未安装 opencode。先执行：npm i -g opencode-ai' });
+    }
+    let models = [];
+    try { models = await opencodelib.listModels(); } catch { /* ignore */ }
+    const free = models.filter((m) => /free|pickle/i.test(m));
+    if (!free.length) {
+      return sendJson(res, 400, { ok: false, error: '没有找到免费模型' });
+    }
+    const st = await loadConfigs();
+    let added = 0;
+    for (const full of free) {
+      const name = 'OpenCode · ' + full.split('/')[1];
+      if (st.configs.some((c) => c.baseUrl === 'opencode' && c.model === full)) continue;
+      st.configs.push({
+        id: uid('cfg_'),
+        name,
+        baseUrl: 'opencode',
+        apiKey: '',
+        model: full,
+        protocol: 'opencode',
+        maxTokens: 8192,
+        temperature: null,
+        topP: null,
+        concurrency: 2,
+        timeoutMs: 180000,
+        systemPrompt: '',
+        contextBudget: 32000,
+        usable: true,
+        free: true,
+        freeDailyBudget: 0,
+        note: 'opencode 免费模型，额度独立，无需 Key',
+        createdAt: new Date().toISOString(),
+      });
+      added++;
+    }
+    await saveConfigs(st);
+    return sendJson(res, 200, { ok: true, added, total: free.length });
+  }
+
   // ───────── 爱发电 · PRO 授权 ─────────
   if (p === '/api/afdian/status' && method === 'GET') {
     return sendJson(res, 200, { ok: true, ...(await afdianlib.status()) });
@@ -3589,7 +3669,10 @@ async function handleChatStream(req, res) {
   if (!PROTOCOLS[cfg.protocol]) {
     return sendJson(res, 400, { ok: false, error: '未知协议: ' + cfg.protocol });
   }
-  if (!cfg.apiKey) return sendJson(res, 400, { ok: false, error: '配置缺少 API Key' });
+  // opencode 走本机 CLI，不需要 API Key
+  if (cfg.protocol !== 'opencode' && !cfg.apiKey) {
+    return sendJson(res, 400, { ok: false, error: '配置缺少 API Key' });
+  }
   if (!cfg.model) return sendJson(res, 400, { ok: false, error: '配置缺少模型 ID' });
 
   const chat = await readJson(chatFile(body.chatId), null);
