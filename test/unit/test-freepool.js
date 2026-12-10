@@ -151,6 +151,16 @@ const mk = (name, model, extra = {}) => ({
   t('配置可更新', cfg.cooldown429Ms === 5000, cfg.cooldown429Ms);
   await P.configure({ cooldown429Ms: 60 * 1000 });
 
+  console.log('【17b】可用性基本门槛');
+  // 曾经这里只查健康度，导致"配置没 Key"也显示可用，后台数字骗人
+  await P.resetAll();
+  t('没 Key 不可用', P.available(mk('nk', 'm-nk', { apiKey: '' })) === false);
+  t('被禁用不可用', P.available(mk('dis', 'm-dis', { usable: false })) === false);
+  t('realtime 不可用', P.available(mk('rt', 'm-rt', { protocol: 'realtime' })) === false);
+  t('正常通道可用', P.available(mk('ok1', 'm-ok')) === true);
+  const sumNoKey = await P.summary([mk('nk2', 'm-nk2', { apiKey: '' })]);
+  t('总览不计无 Key 通道', sumNoKey.available === 0, sumNoKey.available);
+
   console.log('【18】跨天重置');
   await P.resetAll();
   const k = mk('k', 'm-k');
