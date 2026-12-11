@@ -45,6 +45,28 @@ sudo journalctl -u mos -f     # 实时日志
 安全加固：`NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome=read-only`、
 `PrivateTmp`、`RestrictSUIDSGID`、`MemoryMax=1200M`。
 
+### Agent 工作区必须指到 data 下
+
+`ProtectHome=read-only` 让服务进程写不了 `~`，而 Agent 默认工作区是
+`~/MOS-Workspace`，结果是第一次让 Agent 列目录就报：
+
+```
+ENOENT: no such file or directory, scandir '/home/ubuntu/MOS-Workspace'
+```
+
+即使手工 `mkdir` 建好也没用——服务进程本身没有写权限。所以在 `.env` 里显式指定：
+
+```bash
+MOS_CHAT_WORKSPACE=/opt/mos/data/workspace
+```
+
+`data/` 已在 `ReadWritePaths` 白名单里，写权限没问题。
+
+`server.js` 启动时会按 `MOS_CHAT_WORKSPACE` → `~/MOSS-Chat-Workspace` →
+`~/MOS-Workspace` → `data/workspace` 依次尝试，每个候选都 `mkdir` +
+`access(W_OK)` 验证真的可写才采用，所以漏配也不会崩，只是会落到
+`data/workspace`。显式配了却不可用时会打一条 `[workspace] ... 已回退到 ...` 的 warn。
+
 日志：`/var/log/mos.log`、`/var/log/mos.err.log`。
 
 ## 四、目录
@@ -53,6 +75,9 @@ sudo journalctl -u mos -f     # 实时日志
 |---|---|
 | `/opt/mos` | 程序本体 |
 | `/opt/mos/data` | 数据（会话、账户、知识库、配置） |
+| `/opt/mos/data/workspace` | Agent 工作区（读写文件、产物都落这里） |
+| `/opt/mos/data/plugins` | 插件目录 |
+| `/opt/mos/data/tools` | AI 自造的工具 |
 | `/opt/mos/.env` | 环境变量，权限 `600` |
 | `/etc/caddy/Caddyfile` | 反代配置，改动后 **restart** 而非 reload |
 | `/var/log/caddy/apex.log` | 访问日志 |
