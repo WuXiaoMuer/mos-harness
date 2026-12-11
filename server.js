@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 /**
  * MOS 魔思 - 本地任务图智能体
  * 零依赖：仅使用 Node.js 内置模块（需 Node 18+，实测 Node 24）
@@ -108,15 +108,37 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
 
 // ── Agent Harness ──
+// 工作区解析顺序：环境变量 → 旧版 MOSS-Chat-Workspace → ~/MOS-Workspace → data/workspace
+// 解析出来的目录如果建不出来（只读文件系统、home 不可写），就退回 data/workspace，
+// 避免 agent 一上来就 ENOENT。
 const LEGACY_WORKSPACE = path.join(os.homedir(), 'MOSS-Chat-Workspace');
-const DEFAULT_WORKSPACE = fs.existsSync(LEGACY_WORKSPACE)
-  ? LEGACY_WORKSPACE
-  : path.join(os.homedir(), 'MOS-Workspace');
-const WORKSPACE = process.env.MOS_CHAT_WORKSPACE
-  ? path.resolve(process.env.MOS_CHAT_WORKSPACE)
-  : process.env.MOSS_CHAT_WORKSPACE
-    ? path.resolve(process.env.MOSS_CHAT_WORKSPACE)
-    : DEFAULT_WORKSPACE;
+
+function pickWorkspace() {
+  const explicit = process.env.MOS_CHAT_WORKSPACE || process.env.MOSS_CHAT_WORKSPACE;
+  const candidates = [];
+  if (explicit) candidates.push(path.resolve(explicit));
+  candidates.push(LEGACY_WORKSPACE);
+  candidates.push(path.join(os.homedir(), 'MOS-Workspace'));
+  candidates.push(path.join(DATA_DIR, 'workspace'));
+
+  for (const dir of candidates) {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      // 确认真的能写，不只是存在
+      fs.accessSync(dir, fs.constants.W_OK);
+      return dir;
+    } catch { /* 试下一个 */ }
+  }
+  return path.join(DATA_DIR, 'workspace');
+}
+
+const WORKSPACE = pickWorkspace();
+if (process.env.MOS_CHAT_WORKSPACE || process.env.MOSS_CHAT_WORKSPACE) {
+  const want = path.resolve(process.env.MOS_CHAT_WORKSPACE || process.env.MOSS_CHAT_WORKSPACE);
+  if (want !== WORKSPACE) {
+    console.warn(`[workspace] 指定目录 ${want} 不可用，已回退到 ${WORKSPACE}`);
+  }
+}
 const HARNESS = createHarness({
   dataDir: DATA_DIR,
   workspace: WORKSPACE,
