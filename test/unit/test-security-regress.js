@@ -143,6 +143,34 @@ const t = (n, c, x) => {
   t('用 workspace + path.sep', /startsWith\(workspace \+ path\.sep\)/.test(gSrc));
   t('没有裸 startsWith(workspace)', !/abs\.startsWith\(workspace\)\s*[|)]/.test(gSrc));
 
+  console.log('\n【15】fs_read 短读不塞 \\0');
+  const TT = require('../../lib/tools');
+  const WSD = TT.workdir();
+  fs.mkdirSync(WSD, { recursive: true });
+  fs.writeFileSync(path.join(WSD, 'short.txt'), 'abc', 'utf8');
+  const rd = await TT.TOOLS.fs_read.run({ path: 'short.txt' });
+  t('内容无 \\0 填充', !rd.content.includes('\u0000'), JSON.stringify(rd.content));
+  t('内容正确', rd.content === 'abc', rd.content);
+
+  console.log('\n【16】notes 按会话隔离');
+  const BT = require('../../lib/builtin-tools');
+  const regN = BT.buildRegistry();
+  await regN.get('note_write').run({ key: 'secret', content: 'A的数据' }, { sessionId: 'sessA' });
+  const fromA = await regN.get('note_read').run({ key: 'secret' }, { sessionId: 'sessA' });
+  const fromB = await regN.get('note_read').run({ key: 'secret' }, { sessionId: 'sessB' });
+  t('同会话可读', fromA.content === 'A的数据', fromA);
+  t('跨会话读不到', fromB.content === null, fromB);
+
+  console.log('\n【17】预算 Map 有上限');
+  t('有 LRU 常量', /MAX_BUDGET_SESSIONS/.test(gSrc));
+  t('超限时淘汰', /sessions\.delete\(oldest\)/.test(gSrc));
+
+  console.log('\n【18】审计日志会轮转');
+  const toolSrc2 = fs.readFileSync(path.join(__dirname, '../../lib/tools.js'), 'utf8');
+  t('有 rotateAudit', /async function rotateAudit/.test(toolSrc2));
+  t('有大小阈值', /AUDIT_MAX_BYTES/.test(toolSrc2));
+  t('写入前调用轮转', /await rotateAudit\(\)/.test(toolSrc2));
+
   fs.rmSync(TMP, { recursive: true, force: true });
   console.log(`\n${'═'.repeat(46)}\n  通过 ${pass} / 失败 ${fail}\n${'═'.repeat(46)}`);
   process.exit(fail ? 1 : 0);
