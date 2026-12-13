@@ -143,7 +143,24 @@ ssh tx-cloud "cp -a /opt/mos/data /opt/mos/data.bak-\$(date +%s)"
 ## 六点五、服务器上不放密钥
 
 服务器的 `.env` 只保留运行必需项（`PORT`、`HOST`、`MOSS_CHAT_RELEASE`、
-`MOS_AGENT_MAX_CALLS`），**不存任何模型 API Key**。
+`MOS_AGENT_MAX_CALLS`、`MOS_SANDBOX_MODE`、`MOS_CHAT_WORKSPACE`），
+**不存任何模型 API Key**。
+
+### 沙箱模式（`MOS_SANDBOX_MODE`）
+
+插件和 AI 自造工具都跑在 `lib/sandbox.js` 里。三种模式：
+
+| 值 | 行为 | 适用 |
+|---|---|---|
+| `strict`（默认） | 完全隔离，所有原语在沙箱 realm 内重建，只能通过显式授权的能力访问外部 | 对外部署 |
+| `compat` | 额外给真实 `Buffer`（仍用 Proxy 封 constructor），兼容性更好，攻击面略大 | 内部可信插件 |
+| `off` | 关闭沙箱，直接用宿主对象。**没有任何隔离** | 仅本地调试 |
+
+不设 `MOS_SANDBOX_MODE` 时按 `strict` 跑。
+
+无论哪种模式，`require` / `process` / `child_process` 都不可用；
+`net` / `fs` / `shell` 能力必须显式声明权限才注入，
+`fs` 只能访问工作区或插件自己的目录，`shell` 只对插件开放（自造工具不给）。
 
 原因：
 
