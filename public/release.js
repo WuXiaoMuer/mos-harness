@@ -85,6 +85,61 @@
     else foot.appendChild(a);
   }
 
+  /**
+   * 广告位 HTML 白名单清洗器（零依赖）。
+   * 管理后台配的 slotHtml 理论上可信，但一旦后台被拿下或配置被篡改，
+   * 直接 innerHTML 就是存储型 XSS。这里剥掉脚本、事件属性、危险协议。
+   */
+  function sanitizeAdsHtml(html) {
+    if (!html || typeof html !== 'string') return '';
+    // 1) 干掉整段 <script> / <style> / <iframe>，以及所有 on* 事件属性
+    let s = String(html)
+      .replace(/<\s*(script|style|iframe|object|embed|link|meta)\b[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+      .replace(/<\s*(script|style|iframe|object|embed|link|meta)\b[^>]*\/?>/gi, '')
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/javascript\s*:/gi, '')
+      .replace(/data\s*:\s*text\/html/gi, '');
+
+    // 2) 用模板 + 白名单遍历，丢弃不在白名单的标签/属性
+    const ALLOWED_TAGS = new Set([
+      'A', 'IMG', 'DIV', 'SPAN', 'P', 'BR', 'STRONG', 'B', 'EM', 'I',
+      'SMALL', 'SECTION', 'ARTICLE', 'BUTTON',
+    ]);
+    const ALLOWED_ATTR = new Set([
+      'href', 'src', 'alt', 'title', 'class', 'style', 'target', 'rel', 'width', 'height',
+    ]);
+    const tpl = document.createElement('template');
+    tpl.innerHTML = s;
+    const walk = (node) => {
+      const kids = [...node.childNodes];
+      for (const child of kids) {
+        if (child.nodeType === 1) {
+          if (!ALLOWED_TAGS.has(child.tagName)) {
+            // 不在白名单：换成文本，保留内容但不保留标签
+            const txt = document.createTextNode(child.textContent || '');
+            child.replaceWith(txt);
+            continue;
+          }
+          for (const attr of [...child.attributes]) {
+            const name = attr.name.toLowerCase();
+            if (!ALLOWED_ATTR.has(name)) { child.removeAttribute(attr.name); continue; }
+            // 链接协议再校验一次
+            if ((name === 'href' || name === 'src') && /^(javascript|data):/i.test(attr.value.trim())) {
+              child.removeAttribute(attr.name);
+            }
+          }
+          if (child.tagName === 'A') {
+            child.setAttribute('target', '_blank');
+            child.setAttribute('rel', 'noopener noreferrer');
+          }
+          walk(child);
+        }
+      }
+    };
+    walk(tpl.content);
+    return tpl.innerHTML;
+  }
+
   /** 广告位（可关闭） */
   function renderAds() {
     const ads = info?.monetize?.ads;
@@ -100,9 +155,12 @@
     const host = hostMap[ads.placement] || hostMap['sidebar-foot'];
     if (!host) return;
 
+    const clean = sanitizeAdsHtml(ads.slotHtml);
+    if (!clean) return;
+
     const wrap = el('div', 'rel-ads');
     const body = el('div', 'rel-ads-body');
-    body.innerHTML = ads.slotHtml;
+    body.innerHTML = clean;
     wrap.appendChild(body);
     if (ads.dismissible) {
       const x = el('button', 'rel-ads-close', '✕');
@@ -143,5 +201,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 
-  window.Release = { reload: load, info: () => info };
+  window.Release = { reload: load, info: () => info, sanitizeAdsHtml };
 })();

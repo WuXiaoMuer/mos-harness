@@ -107,6 +107,25 @@ const CONFIG_FILE = path.join(DATA_DIR, 'configs.json');
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
 
+// ── 连接与并发上限 ──
+// 放在文件顶部：SSE 处理函数在这之后定义，能直接用。
+// 上限可通过环境变量调整，默认值按单机 2C4G 估的。
+const MAX_CONNECTIONS = Number(process.env.MOS_MAX_CONNECTIONS) || 512;
+const MAX_SSE = Number(process.env.MOS_MAX_SSE) || 128;
+let sseActive = 0;
+
+/** 申请一个 SSE 槽位；满了返回 null，调用方回 429 */
+function acquireSse() {
+  if (sseActive >= MAX_SSE) return null;
+  sseActive++;
+  let freed = false;
+  return () => {
+    if (freed) return;
+    freed = true;
+    sseActive = Math.max(0, sseActive - 1);
+  };
+}
+
 // ── Agent Harness ──
 // 工作区解析顺序：环境变量 → 旧版 MOSS-Chat-Workspace → ~/MOS-Workspace → data/workspace
 // 解析出来的目录如果建不出来（只读文件系统、home 不可写），就退回 data/workspace，
@@ -1614,6 +1633,44 @@ async function listChats(req) {
 }
 
 /** 移入回收站（软删除） */
+/**
+ * 清理回收站。
+ * 删会话只是移到 trash/，如果不清理会永久堆积。
+ * 策略：超过 maxAgeDays 的删掉；同时总量超过 maxItems 时按删除时间从旧到新删。
+ * 每次进回收站/列回收站时顺手跑一次。
+ */
+async function pruneTrash(maxAgeDays = 30, maxItems = 500) {
+  try {
+    await fsp.mkdir(TRASH_DIR, { recursive: true });
+    const files = (await fsp.readdir(TRASH_DIR)).filter((f) => f.endsWith('.json'));
+    if (!files.length) return { removed: 0 };
+
+    const items = [];
+    const cutoff = Date.now() - maxAgeDays * 86400 * 1000;
+    for (const f of files) {
+      const full = path.join(TRASH_DIR, f);
+      try {
+        const st = await fsp.stat(full);
+        items.push({ full, mtime: st.mtimeMs });
+      } catch { /* 已被删 */ }
+    }
+
+    const toRemove = new Set();
+    for (const it of items) if (it.mtime < cutoff) toRemove.add(it.full);
+
+    const rest = items.filter((it) => !toRemove.has(it.full)).sort((a, b) => b.mtime - a.mtime);
+    for (let i = maxItems; i < rest.length; i++) toRemove.add(rest[i].full);
+
+    let removed = 0;
+    for (const f of toRemove) {
+      try { await fsp.unlink(f); removed++; } catch { /* ignore */ }
+    }
+    return { removed, kept: items.length - removed };
+  } catch {
+    return { removed: 0 };
+  }
+}
+
 async function trashChat(id) {
   const src = chatFile(id);
   const c = await readJson(src, null);
@@ -1622,6 +1679,8 @@ async function trashChat(id) {
   c.deletedAt = new Date().toISOString();
   await writeJson(trashFile(id), c, { pretty: false });
   await fsp.rm(src, { force: true });
+  // 顺手清理，避免回收站无限增长
+  await pruneTrash();
   return c;
 }
 
@@ -2539,6 +2598,13 @@ async function handleHarnessRun(req, res) {
   const cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
   if (!cfg) return sendJson(res, 400, { ok: false, error: '没有可用配置' });
 
+  // SSE 并发上限：每个长连接都占一个 Node 句柄，无上限会被慢连接拖死
+  const releaseSse = acquireSse();
+  if (!releaseSse) {
+    return sendJson(res, 429, { ok: false, error: `并发对话数已达上限（${MAX_SSE}），请稍后再试` });
+  }
+  res.on('close', releaseSse);
+
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -2548,6 +2614,12 @@ async function handleHarnessRun(req, res) {
   const emit = (o) => {
     if (!res.writableEnded) res.write(`data: ${JSON.stringify(o)}\n\n`);
   };
+  // 心跳：模型长时间不出 token 时，反向代理（Caddy/nginx）默认 60s 会断流。
+  // 注释行（以 : 开头）是合法 SSE，客户端解析时自动忽略。
+  const hb = setInterval(() => {
+    if (!res.writableEnded) { try { res.write(': keepalive\n\n'); } catch { /* 已断开 */ } }
+  }, 15000);
+  res.on('close', () => clearInterval(hb));
 
   const perms = await toolslib.loadPerms();
   const tools = body.tools === false ? [] : TOOL_REG.schemas(perms);
@@ -2592,6 +2664,13 @@ async function handleAgentRun(req, res, presetBody) {
   const cfg = st.configs.find((c) => c.id === body.configId) || st.configs.find((c) => c.id === st.activeId);
   if (!cfg) return sendJson(res, 400, { ok: false, error: '没有可用配置' });
 
+  // SSE 并发上限：每个长连接都占一个 Node 句柄，无上限会被慢连接拖死
+  const releaseSse = acquireSse();
+  if (!releaseSse) {
+    return sendJson(res, 429, { ok: false, error: `并发对话数已达上限（${MAX_SSE}），请稍后再试` });
+  }
+  res.on('close', releaseSse);
+
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -2608,6 +2687,12 @@ async function handleAgentRun(req, res, presetBody) {
       closed = true;
     }
   };
+  // 心跳：防止反向代理在长时间无输出时断流
+  const hb = setInterval(() => {
+    if (closed || res.writableEnded || res.destroyed) return;
+    try { res.write(': keepalive\n\n'); } catch { closed = true; }
+  }, 15000);
+  res.on('close', () => clearInterval(hb));
 
   const perms = await toolslib.loadPerms();
   const tools = body.tools === false ? [] : TOOL_REG.schemas(perms);
@@ -2666,6 +2751,12 @@ async function handleAgentResume(req, res) {
   const saved = await EXECUTOR.getRun(body.runId);
   if (!saved) return sendJson(res, 404, { ok: false, error: '找不到这次运行' });
 
+  const releaseSse = acquireSse();
+  if (!releaseSse) {
+    return sendJson(res, 429, { ok: false, error: `并发对话数已达上限（${MAX_SSE}），请稍后再试` });
+  }
+  res.on('close', releaseSse);
+
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -2681,6 +2772,12 @@ async function handleAgentResume(req, res) {
       closed = true;
     }
   };
+  // 心跳：防止反向代理在长时间无输出时断流
+  const hb = setInterval(() => {
+    if (closed || res.writableEnded || res.destroyed) return;
+    try { res.write(': keepalive\n\n'); } catch { closed = true; }
+  }, 15000);
+  res.on('close', () => clearInterval(hb));
   const perms = await toolslib.loadPerms();
   const tools = body.tools === false ? [] : TOOL_REG.schemas(perms);
   const controller = new AbortController();
@@ -3877,6 +3974,13 @@ async function handleChatStream(req, res) {
     }
   }
 
+  // SSE 并发上限
+  const releaseSse = acquireSse();
+  if (!releaseSse) {
+    return sendJson(res, 429, { ok: false, error: `并发对话数已达上限（${MAX_SSE}），请稍后再试` });
+  }
+  res.on('close', releaseSse);
+
   // SSE 响应头
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -4688,6 +4792,9 @@ process.on('uncaughtException', (err) => {
 process.on('unhandledRejection', (err) => {
   console.error('  [unhandledRejection]', (err && err.stack) || err);
 });
+
+// 连接数上限（MAX_CONNECTIONS 在文件顶部定义）
+server.maxConnections = MAX_CONNECTIONS;
 
 (async () => {
   await fsp.mkdir(CHAT_DIR, { recursive: true });

@@ -174,6 +174,42 @@ function makeModel(counts, delay = 60) {
   ck('预算用完不崩溃', st2.status === 'error' || st2.status === 'done', st2.status);
   ck('记录错误信息', !!st2.error, st2.error || '');
 
+  // ── 运行记录清理：runs/ 不能无限增长 ──
+  console.log('\n【5】运行记录清理');
+  const ex3 = new AgentExecutor({
+    dataDir: TMP,
+    callModel: async () => ({ text: '{"nodes":[]}', usage: {} }),
+    maxModelCalls: 2,
+    verifyByDefault: false,
+  });
+  const runsDir = path.join(TMP, 'runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+  // 造 12 个假的历史记录
+  for (let i = 0; i < 12; i++) {
+    const f = path.join(runsDir, `fake_${i}.json`);
+    fs.writeFileSync(f, JSON.stringify({ id: 'fake_' + i }), 'utf8');
+    // 让 mtime 拉开，保证排序稳定
+    const t = Date.now() - (12 - i) * 1000;
+    fs.utimesSync(f, new Date(t), new Date(t));
+  }
+  ck('清理前有记录', fs.readdirSync(runsDir).filter((f) => f.endsWith('.json')).length >= 12);
+  const pr = await ex3._pruneRuns(5, 14);
+  const left = fs.readdirSync(runsDir).filter((f) => f.endsWith('.json'));
+  ck('按上限裁剪', left.length === 5, `剩 ${left.length}`);
+  ck('返回删除数', typeof pr.removed === 'number' && pr.removed > 0, JSON.stringify(pr));
+  ck('保留的是最新的', left.includes('fake_11.json'), left.join(','));
+  ck('删掉的是最旧的', !left.includes('fake_0.json'));
+
+  // 按天数清理
+  const old = path.join(runsDir, 'ancient.json');
+  fs.writeFileSync(old, '{}', 'utf8');
+  const past = new Date(Date.now() - 30 * 86400 * 1000);
+  fs.utimesSync(old, past, past);
+  await ex3._pruneRuns(100, 14);
+  ck('超龄记录被删', !fs.existsSync(old));
+
+  ck('清理不抛错', await ex3._pruneRuns(5, 14).then(() => true).catch(() => false));
+
   console.log(`\n${'═'.repeat(30)}\n  通过 ${pass} / 失败 ${fail}\n${'═'.repeat(30)}`);
   fs.rmSync(TMP, { recursive: true, force: true });
   process.exit(fail ? 1 : 0);
