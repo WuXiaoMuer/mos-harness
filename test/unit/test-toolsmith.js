@@ -188,7 +188,41 @@ T.init({ registry: reg, hooks });
   t('require 被拒', reqTool.ok === false, reqTool.stage);
   t('阶段是 scan', reqTool.stage === 'scan', reqTool.stage);
 
+  console.log('\n【19】原型链逃逸在扫描层就被拦');
+  const escCases = [
+    ['取 constructor', `const F = Object.getPrototypeOf(URL).constructor; return F('return 1')();`],
+    ['点访问', `return {}.constructor;`],
+    ['中括号访问', `return {}['constructor'];`],
+    ['__proto__', `return ({}).__proto__;`],
+    ['setPrototypeOf', `Object.setPrototypeOf({}, null); return 1;`],
+    ['Reflect', `return Reflect.get({}, 'x');`],
+    ['字符串拼接', `const k = 'pro'+'cess'; return typeof this[k];`],
+    ['mainModule', `return process.mainModule;`],
+    ['动态 import', `return import('fs');`],
+    ['eval', `return eval('1+1');`],
+  ];
+  for (const [name, code] of escCases) {
+    const sc = T.scanSource(code);
+    t(`拦下: ${name}`, sc.blocks.length > 0, sc.blocks);
+  }
+
+  console.log('\n【20】正常代码不被误拦');
+  const safeCases = [
+    ['普通逻辑', `const t = String(args.x || ''); return t.length;`],
+    ['class 语法', `class A { constructor(v) { this.v = v; } } return new A(2).v;`],
+    ['数组方法', `return args.list.map((x) => x * 2);`],
+    ['JSON', `return Object.keys(JSON.parse(args.j));`],
+    ['正则', `return String(args.s).replace(/\\d+/g, '#');`],
+    ['异步', `await new Promise((r) => setTimeout(r, 5)); return 'ok';`],
+    ['可选链', `return args.obj?.deep?.val ?? 0;`],
+  ];
+  for (const [name, code] of safeCases) {
+    const sc = T.scanSource(code);
+    t(`放行: ${name}`, sc.blocks.length === 0, sc.blocks);
+  }
+
   await T.remove('sys_probe');
+  await T.remove('req_probe');
 
   fs.rmSync(TMP, { recursive: true, force: true });
   console.log(`\n${'═'.repeat(46)}\n  通过 ${pass} / 失败 ${fail}\n${'═'.repeat(46)}`);
