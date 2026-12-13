@@ -1930,6 +1930,12 @@ async function handleApi(req, res, url) {
   const p = url.pathname;
   const method = req.method;
 
+  // ── 健康检查（必须在鉴权之前，供 Caddy / 监控探活）──
+  // 只回最小信息：不暴露版本、路径、配置，避免变成信息泄露入口。
+  if (p === '/api/health') {
+    return sendJson(res, 200, { ok: true, ts: Date.now() });
+  }
+
   // ── 爱发电 Webhook（必须在鉴权之前：爱发电不会带我们的 token）──
   // 约定：无论成败都尽量回 {ec:200}，否则爱发电会反复重试。
   if (p === '/api/afdian/webhook') {
