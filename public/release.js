@@ -105,8 +105,12 @@
       'A', 'IMG', 'DIV', 'SPAN', 'P', 'BR', 'STRONG', 'B', 'EM', 'I',
       'SMALL', 'SECTION', 'ARTICLE', 'BUTTON',
     ]);
+    // 注意：不放行 style。
+    // style 能写 position:fixed;inset:0;z-index:99999 伪造整页登录框，
+    // 也能用 background:url(...) 做像素外带，属于注入面而不是样式需求。
+    // 需要样式请用 class + 内置 CSS。
     const ALLOWED_ATTR = new Set([
-      'href', 'src', 'alt', 'title', 'class', 'style', 'target', 'rel', 'width', 'height',
+      'href', 'src', 'alt', 'title', 'class', 'target', 'rel', 'width', 'height',
     ]);
     const tpl = document.createElement('template');
     tpl.innerHTML = s;

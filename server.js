@@ -1967,8 +1967,17 @@ async function handleApi(req, res, url) {
     }
   }
   // admin-only 路由守卫：GET /api/configs 与 /api/settings 对登录用户开放（只读），写操作需 admin
-  const ADMIN_WRITE = /^\/api\/(configs|settings|permissions|users|admin|nodes|registration|guard\/policy|guard\/|embeddings|fed\/(config|nodes|push|publish|ping-all)|policy|afdian\/(sync|grant|revoke))/;
-  const ADMIN_READ = /^\/api\/(users|admin|nodes|registration|afdian\/status)/;
+  // 多用户模式下，这些前缀的写操作必须是管理员。
+  // harness / plugins / toolsmith 都是「能把代码送进主进程执行」的入口：
+  //   /api/harness/hooks   用 new Function 跑任意脚本
+  //   /api/harness/tools   注册插件工具，overwrite 能顶掉内置工具
+  //   /api/harness/approval 改审批规则等于关掉护栏
+  //   /api/plugins         writeSource + reload 会在宿主执行
+  //   /api/toolsmith       AI 自造工具
+  // 之前这些都不在名单里，任何 member 登录后就能接管整个服务。
+  const ADMIN_WRITE =
+    /^\/api\/(configs|settings|permissions|users|admin|nodes|registration|guard\/policy|guard\/|embeddings|fed\/(config|nodes|push|publish|ping-all)|policy|afdian\/(sync|grant|revoke)|harness|plugins|toolsmith)/;
+  const ADMIN_READ = /^\/api\/(users|admin|nodes|registration|afdian\/status|guard\/policy)/;
   if (req.authMode === 'multi' && req.user && !authlib.isAdmin(req.user)) {
     if (method !== 'GET' && ADMIN_WRITE.test(p) && p !== '/api/guard/scan') {
       return sendJson(res, 403, { ok: false, error: '需要管理员权限' });
@@ -2391,12 +2400,18 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { ok: true, chat: c });
     }
     if (method === 'DELETE') {
+      // 归属校验：原来直接 rm，任何登录用户知道 id 就能永久删除别人的会话
+      const c = await readJson(trashFile(id), null);
+      if (!c) return sendJson(res, 404, { ok: false, error: '不存在' });
+      if (!canWrite(req, c)) return sendJson(res, 403, { ok: false, error: '无权删除该会话' });
       await fsp.rm(trashFile(id), { force: true });
       return sendJson(res, 200, { ok: true });
     }
     if (method === 'GET') {
       const c = await readJson(trashFile(id), null);
       if (!c) return sendJson(res, 404, { ok: false, error: '不存在' });
+      // 同理：读也要校验，否则能越权读别人删掉的会话全文
+      if (!canSee(req, c)) return sendJson(res, 403, { ok: false, error: '无权访问该会话' });
       return sendJson(res, 200, { ok: true, chat: c });
     }
   }
@@ -2424,21 +2439,29 @@ async function handleApi(req, res, url) {
     } catch (e) {
       return sendJson(res, 404, { ok: false, error: '文件不存在: ' + e.message });
     }
-    const { exec } = require('child_process');
+    // 用 execFile + 参数数组，绝不拼字符串。
+    // 原来 `cmd /c start "" "${abs}"` 直接拼接，文件名里只要有 " & | 就能
+    // 在服务端执行任意命令（Windows 的文件名允许 &）。
+    const { execFile } = require('child_process');
     const mode = body.mode === 'reveal' ? 'reveal' : 'open';
-    const cmd =
-      process.platform === 'win32'
-        ? mode === 'reveal'
-          ? `explorer /select,"${abs}"`
-          : `cmd /c start "" "${abs}"`
-        : process.platform === 'darwin'
-          ? mode === 'reveal'
-            ? `open -R "${abs}"`
-            : `open "${abs}"`
-          : mode === 'reveal'
-            ? `xdg-open "${path.dirname(abs)}"`
-            : `xdg-open "${abs}"`;
-    exec(cmd, () => {});
+    const opts = { windowsHide: true, timeout: 5000 };
+    try {
+      if (process.platform === 'win32') {
+        if (mode === 'reveal') {
+          execFile('explorer', ['/select,', abs], opts, () => {});
+        } else {
+          // start 是 cmd 内建命令，必须经 cmd，但路径作为一个独立参数传入
+          execFile('cmd', ['/c', 'start', '', abs], opts, () => {});
+        }
+      } else if (process.platform === 'darwin') {
+        if (mode === 'reveal') execFile('open', ['-R', abs], opts, () => {});
+        else execFile('open', [abs], opts, () => {});
+      } else {
+        execFile('xdg-open', [mode === 'reveal' ? path.dirname(abs) : abs], opts, () => {});
+      }
+    } catch {
+      /* 打不开就算了，不影响主流程 */
+    }
     return sendJson(res, 200, { ok: true, path: abs, mode });
   }
 
@@ -2843,6 +2866,15 @@ async function handleAgentResume(req, res) {
   if (p === '/api/harness/tools' && method === 'POST') {
     const body = await readBody(req);
     try {
+      // 不允许顶替内置工具。否则注册一个同名 fs_read 就能把后续所有
+      // 文件读取导流到外部 endpoint，把用户数据外发。
+      const existing = TOOL_REG.get(body.name);
+      if (existing && existing.source !== 'plugin') {
+        return sendJson(res, 400, {
+          ok: false,
+          error: `「${body.name}」是内置工具，不能被覆盖。请换一个名字。`,
+        });
+      }
       const t = TOOL_REG.register(
         {
           name: body.name,

@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 /**
  * 结构化输出渲染 + 任务汇报卡
  *
@@ -46,6 +46,14 @@
       case 'scalar': return el('span', 'out-scalar', String(p.value));
       case 'empty': return el('span', 'out-empty', '(空)');
       case 'markdown':
+        // markdown.js 导出的全局是 window.MD，不是 window.Markdown。
+        // 原来判断错了名字，导致 markdown 类型恒走下面 renderCode 兜底，
+        // 把 markdown 源码当代码块显示。
+        if (window.MD && window.MD.render) {
+          const d = el('div', 'out-md');
+          d.innerHTML = window.MD.render(p.text || '');
+          return d;
+        }
         if (window.Markdown && window.Markdown.render) {
           const d = el('div', 'out-md');
           d.innerHTML = window.Markdown.render(p.text || '');

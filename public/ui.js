@@ -463,8 +463,13 @@
       else bodyEl.appendChild(textWithLines(data.content || ''));
     } else if (kind === 'binary') {
       const hint = el('div', 'pv-binary');
-      hint.innerHTML = `<div class="pv-bin-icon">📦</div><div>二进制文件（${data.ext || '未知类型'}），无法在右侧预览。</div>` +
-        `<div class="pv-bin-sub">${formatSize(data.size)} · 可用「下载」或「用系统程序打开」</div>`;
+      // ext 取自文件名末段，属于用户可控内容，不能拼进 innerHTML
+      const icon = el('div', 'pv-bin-icon', '📦');
+      const main = el('div', null, `二进制文件（${data.ext || '未知类型'}），无法在右侧预览。`);
+      const sub = el('div', 'pv-bin-sub', `${formatSize(data.size)} · 可用「下载」或「用系统程序打开」`);
+      hint.appendChild(icon);
+      hint.appendChild(main);
+      hint.appendChild(sub);
       bodyEl.appendChild(hint);
     } else {
       bodyEl.appendChild(textWithLines(data.content || ''));
@@ -477,17 +482,22 @@
     box.appendChild(bodyEl);
     mask.appendChild(box);
 
+    // 关闭时统一解绑 Esc 监听。
+    // 原来只在「按了 Esc」这条路径里 removeEventListener，
+    // 点遮罩或关闭按钮关掉的监听器永远留着，还把整个 data（最大 2MB）
+    // 一起闭包住，连续预览几十个文件就泄漏几十份。
+    let escHandler = null;
+    let closed = false;
     const close = () => {
+      if (closed) return;
+      closed = true;
+      if (escHandler) document.removeEventListener('keydown', escHandler);
       mask.classList.remove('show');
       setTimeout(() => mask.remove(), 180);
     };
+    escHandler = (e) => { if (e.key === 'Escape') close(); };
     mask.onclick = (e) => { if (e.target === mask) close(); };
-    document.addEventListener('keydown', function esc(e) {
-      if (e.key === 'Escape') {
-        close();
-        document.removeEventListener('keydown', esc);
-      }
-    });
+    document.addEventListener('keydown', escHandler);
     document.body.appendChild(mask);
     requestAnimationFrame(() => mask.classList.add('show'));
   }
