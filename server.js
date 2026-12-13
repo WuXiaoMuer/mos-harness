@@ -1952,8 +1952,9 @@ async function handleApi(req, res, url) {
     path === '/api/auth/captcha' ||      // 验证码本身不需要登录
     FED_REMOTE.test(path) ||              // 联邦远端端点用自己的 X-Fed-Token 鉴权
     path === '/api/release' ||
-    path === '/api/health' ||
-    (path === '/api/guard/policy' && method === 'GET');
+    path === '/api/health';
+  // 注意：/api/guard/policy 曾经是公开的，但返回的是完整护栏阈值与规则集，
+  // 等于给攻击者一份「怎么构造绕过样本」的说明书。现在要求登录，且 ADMIN_READ 限管理员。
   try {
     const a = await authlib.authenticate(req);
     req.user = a.user;
