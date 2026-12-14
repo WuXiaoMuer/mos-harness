@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 // 账号中心 + Agent 前端面板测试
 const fs = require('fs');
 const path = require('path');
@@ -31,7 +31,7 @@ t('有头像节点 saAvatar', /id="saAvatar"/.test(html));
 t('有名字节点 saName', /id="saName"/.test(html));
 t('有角色节点 saRole', /id="saRole"/.test(html));
 t('account.js 已引入', /src="\/account\.js/.test(html));
-t('account.css 已引入', /href="\/account\.css"/.test(html));
+t('account.css 已引入', /href="\/account\.css/.test(html));
 t('样式存在', /\.side-account\s*\{/.test(css));
 t('头像样式', /\.sa-avatar\s*\{/.test(css));
 

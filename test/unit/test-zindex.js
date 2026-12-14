@@ -20,10 +20,11 @@ const html = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8');
 
 console.log('【1】zindex.css 存在且被引入');
 t('文件存在', z.length > 0);
-t('index.html 引入', /href="\/zindex\.css"/.test(html));
+t('index.html 引入', /href="\/zindex\.css/.test(html));
 
 console.log('\n【2】加载顺序：必须在所有其它 CSS 之后');
-const links = [...html.matchAll(/<link rel="stylesheet" href="(\/[^"]+)"/g)].map((m) => m[1]);
+// 链接现在都带 ?v= 参数（供服务端注入内容哈希），比较前去掉查询串
+const links = [...html.matchAll(/<link rel="stylesheet" href="(\/[^"]+)"/g)].map((m) => m[1].split('?')[0]);
 t('是最后一个 stylesheet', links[links.length - 1] === '/zindex.css', links.slice(-2));
 t('在 admin.css 之后', links.indexOf('/zindex.css') > links.indexOf('/admin.css'));
 console.log('  顺序:', links.join(' → '));

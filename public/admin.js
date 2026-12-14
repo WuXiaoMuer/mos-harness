@@ -19,7 +19,11 @@
     });
     const j = await r.json().catch(() => ({ ok: false, error: '解析失败' }));
     if (!r.ok && r.status === 401 && j.needLogin) { openLogin(); throw new Error('需要登录'); }
-    if (!r.ok && j.error) throw new Error(j.error);
+    // 原来只判断 `!r.ok && j.error`，响应没有 error 字段时静默返回，
+    // 调用方继续用 undefined 字段导致后面 TypeError，只看到「加载失败」。
+    if (!r.ok || j.ok === false) {
+      throw new Error(j.error || `请求失败（HTTP ${r.status}）`);
+    }
     return j;
   };
   const fmtSize = (n) => {

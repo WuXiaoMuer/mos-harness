@@ -4123,9 +4123,20 @@ async function handleChatStream(req, res) {
 
   emit({ type: 'meta', model: cfg.model, configName: cfg.name, chatId: chat.id });
 
+  // 客户端断连检测必须在进入排队锁之前注册：
+  // 原来在锁内才 req.on('close')，客户端如果在排队期间断开，
+  // close 事件早触发完了，之后一直监听不到——任务照跑，白白烧 token。
+  const controller = new AbortController();
+  let clientGone = false;
+  req.on('close', () => {
+    clientGone = true;
+    controller.abort();
+  });
+
   // 同一会话串行执行
   try {
     return await withChatLock(chat.id, async () => {
+    if (clientGone) return;
     // 重新读取，拿到最新历史（排队期间可能已被前一个请求更新）
     const fresh = (await readJson(chatFile(chat.id), null)) || chat;
 
@@ -4151,13 +4162,6 @@ async function handleChatStream(req, res) {
     fresh.updatedAt = new Date().toISOString();
     await writeJson(chatFile(fresh.id), fresh, { pretty: false });
     emit({ type: 'title', title: fresh.title });
-
-    const controller = new AbortController();
-    let clientGone = false;
-    req.on('close', () => {
-      clientGone = true;
-      controller.abort();
-    });
 
     const TIMEOUT_MS = Number(cfg.timeoutMs) || 180000;
 
