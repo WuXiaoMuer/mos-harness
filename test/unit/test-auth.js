@@ -89,6 +89,16 @@ async function expectErr(fn, status) {
   e = await expectErr(() => A.deleteUser(owner.id, { id: owner.id, role: 'owner' }), 400);
   t('不能删除 owner', e && e.status === 400);
 
+  console.log('\n【8.5】删除用户的权限校验');
+  {
+    // bob 此刻是 admin（第 69 行提升的，还没删）。
+    const d1 = await expectErr(() => A.deleteUser(bob.id, { id: 'someone', role: 'member' }), 403);
+    t('member 不能删 admin', d1 && d1.status === 403, d1 && d1.message);
+    t('拒绝理由是权限不足', /无权/.test(d1?.message || ''), d1 && d1.message);
+    const d2 = await expectErr(() => A.deleteUser(bob.id, { id: 'a2', role: 'admin' }), 403);
+    t('admin 不能删同级', d2 && d2.status === 403, d2 && d2.message);
+  }
+
   console.log('【6】改密 / 删除 / 列表');
   await A.changePassword(bob.id, 'bobpass123', 'newbobpass1');
   e = await expectErr(() => A.login({ username: 'bob', password: 'bobpass123' }), 401);

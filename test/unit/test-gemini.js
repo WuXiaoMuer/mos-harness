@@ -126,9 +126,11 @@ const cfg = { baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemi
 const u1 = gem.buildUrl(cfg, true);
 ck('流式 URL 含 streamGenerateContent', u1.includes('streamGenerateContent'));
 ck('流式 URL 含 alt=sse', u1.includes('alt=sse'));
-ck('URL 含 key', u1.includes('key=AQ.test'));
+// key 改走请求头，URL 里不能再带（否则会进代理/访问日志）
+ck('URL 不含 key（避免泄漏到日志）', !u1.includes('key=') && !u1.includes('AQ.test'));
 const u2 = gem.buildUrl(cfg, false);
 ck('非流式 URL', u2.includes('generateContent') && !u2.includes('stream'));
+ck('非流式 URL 也不含 key', !u2.includes('AQ.test'));
 
 console.log('\n【9】请求体构造');
 const body = gem.buildBody(

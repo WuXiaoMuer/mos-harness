@@ -944,7 +944,11 @@ async function callGemini(cfg, history, signal, handlers) {
 
   const doCall = () => fetchWithProxy(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      // Gemini key 走请求头，不进 URL
+      ...(cfg.apiKey ? { 'x-goog-api-key': cfg.apiKey } : {}),
+    },
     body: JSON.stringify(body),
     signal,
   }, cfg);
