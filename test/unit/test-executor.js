@@ -9,7 +9,7 @@ const path = require('path');
 const { ToolRegistry } = require('../../lib/registry');
 const { HookBus } = require('../../lib/hooks');
 const { ApprovalEngine } = require('../../lib/approval');
-const { AgentExecutor, normalizePlan } = require('../../lib/executor');
+const { AgentExecutor, normalizePlan, summarizeToolOutput } = require('../../lib/executor');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-executor-test-'));
 let pass = 0;
@@ -239,6 +239,19 @@ function makeModel(counts, delay = 60) {
   ck('shell 前缀匹配 shell_exec', f5b.length === 1 && f5b[0].function.name === 'shell_exec', f5b.map((t) => t.function.name));
   const f6 = ex3._toolsForNode({ tools: ['fs_read', 'nonexistent'] }, allTools);
   ck('混合时保留有效匹配', f6.length === 1 && f6[0].function.name === 'fs_read', f6.map((t) => t.function.name));
+
+  // ── 工具输出摘要（供校验器核实结论）──
+  console.log('\n【7】工具输出摘要');
+  ck('null 返回空', summarizeToolOutput(null) === '');
+  ck('undefined 返回空', summarizeToolOutput(undefined) === '');
+  ck('字符串直返', summarizeToolOutput('hello') === 'hello');
+  ck('对象序列化', summarizeToolOutput({ a: 1 }) === '{"a":1}');
+  ck('单行化', !summarizeToolOutput('a\nb\n  c').includes('\n'), summarizeToolOutput('a\nb\n  c'));
+  const big = 'x'.repeat(5000);
+  const s = summarizeToolOutput(big, 100);
+  ck('超长截断', s.length < 200 && s.includes('…'), s.length);
+  ck('截断标注原长', s.includes('5000'), s.slice(-30));
+  ck('循环引用不崩', typeof summarizeToolOutput((() => { const a = {}; a.self = a; return a; })()) === 'string');
 
   console.log(`\n${'═'.repeat(30)}\n  通过 ${pass} / 失败 ${fail}\n${'═'.repeat(30)}`);
   fs.rmSync(TMP, { recursive: true, force: true });
