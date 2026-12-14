@@ -2,7 +2,7 @@
 /**
  * 外观系统（原主题系统升级版）
  *
- * - 9 套内置主题，默认「魔思 · 墨黑」
+ * - 10 套内置主题，默认「魔思 · 墨黑」
  * - 强调色、圆角、内容宽度、气泡风格、字体、字号、密度
  * - 背景：内置极光 / 网格 / 渐变，或自定义图片
  * - 自定义 CSS、减少动效
@@ -30,6 +30,7 @@
     { id: 'forest-dark', name: '森林绿', color: '#3ecf8e', dark: true, desc: '深林绿意', sw: ['#0a120e', '#122019', '#3ecf8e', '#a86bff'] },
     { id: 'warm-light', name: '暖灰米', color: '#b45309', dark: false, desc: '纸质阅读感', sw: ['#faf6ef', '#ffffff', '#b45309', '#78716c'] },
     { id: 'moss-uee', name: '领航员 · UEE', color: '#e8a33d', dark: true, desc: '琥珀仪表 / 机械缝隙 / 硬核', sw: ['#070a0d', '#10171d', '#e8a33d', '#5cc8ff'] },
+    { id: 'mos-forge', name: '铁砧 · 重工', color: '#ff8a1f', dark: true, desc: '枪灰钢板 / 警示琥珀 / 棱角切角 / 铆钉刻度', sw: ['#0c0e10', '#1a1e22', '#ff8a1f', '#6fd3e8'] },
   ];
 
   const FONT_STACKS = {

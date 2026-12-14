@@ -1,0 +1,704 @@
+/* ═══════════════════════════════════════════════════════════════
+   铁砧 · 重工皮肤层（仅 mos-forge 生效）
+   设计语言：
+   · 铸件底色：枪灰钢板，冷调低饱和，层次靠明度差而非色相
+   · 警示琥珀：只在「激活 / 待办 / 需注意」处出现，绝不滥用
+   · 棱角：全局近直角，关键容器切角（clip-path），不用圆角胶囊
+   · 铆钉与刻度：面板四角铆钉、边缘刻度尺、斜纹警示带
+   · 仪表字体：等宽数字、字距拉开、标签全大写
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── 色彩令牌 ── */
+[data-theme='mos-forge'] {
+  --bg: #0c0e10;
+  --bg-2: #131619;
+  --bg-3: #1a1e22;
+  --bg-4: #23282d;
+  --line: #2e343a;            /* 钢板接缝：比常规更硬 */
+  --line-soft: #1f2428;
+  --text: #e4e7ea;
+  --text-2: #a9b0b6;
+  --muted: #727a81;
+  --muted-dim: #4a5157;
+  --accent: #ff8a1f;          /* 警示琥珀 */
+  --accent-2: #ffa64d;
+  --accent-dim: rgba(255, 138, 31, 0.12);
+  --danger: #ff4d3d;
+  --ok: #5fd08a;
+  --warn: #ffc53d;
+  --purple: #6fd3e8;          /* 冷青：用于思考 / 数据 */
+  --user-bubble: linear-gradient(180deg, #2a2f34, #22262a);
+  --user-bubble-border: #3a4046;
+  --ai-bubble: #14171a;
+  --ai-bubble-border: #262b30;
+  --code-bg: #0a0c0e;
+  --code-head: #14181b;
+  --shadow: 0 24px 70px rgba(0, 0, 0, 0.85);
+  --radius: 2px;
+  --msg-font-size: 14px;
+  --font-ui: 'Bahnschrift', 'DIN Alternate', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
+  /* 重工专用派生量 */
+  --fg-hazard: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 138, 31, 0.16) 0 6px,
+    transparent 6px 12px
+  );
+  --fg-glow: rgba(255, 138, 31, 0.32);
+  --fg-cyan: rgba(111, 211, 232, 0.22);
+  --fg-rivet: var(--bg-4);
+}
+
+/* 按钮填充：琥珀压实，深色字 */
+[data-theme='mos-forge'] {
+  --accent-fill: #f07d18;
+  --accent-fill-hover: #ff8a1f;
+  --accent-on: #14100a;
+}
+
+/* 圆角档位覆盖：appearance.css 里 html[data-radius=...] 的优先级
+   高于 [data-theme=...] 的元素级规则，会把 --radius 打回 12px。
+   这里用 html[data-theme] 双重限定把三档全部压成近直角。 */
+html[data-theme='mos-forge'][data-radius='sharp'],
+html[data-theme='mos-forge'][data-radius='standard'],
+html[data-theme='mos-forge'][data-radius='round'] {
+  --radius: 2px;
+  --radius-sm: 2px;
+  --radius-lg: 4px;
+}
+
+/* ── 底：钢板 + 网格 + 顶部环境光 ── */
+[data-theme='mos-forge'] body {
+  background:
+    radial-gradient(1100px 420px at 84% -12%, rgba(255, 138, 31, 0.055), transparent 60%),
+    radial-gradient(800px 380px at -8% 108%, rgba(111, 211, 232, 0.04), transparent 60%),
+    var(--bg);
+}
+[data-theme='mos-forge'] body::after { display: none; }
+
+/* ── 全局：面板靠接缝分隔，不要圆角卡片 ── */
+[data-theme='mos-forge'] .sidebar,
+[data-theme='mos-forge'] .topbar {
+  border-radius: 0;
+  background: linear-gradient(180deg, var(--bg-2), var(--bg));
+}
+[data-theme='mos-forge'] .sidebar {
+  border-right: 1px solid var(--line);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.02);
+  /* 侧栏顶部警示带：一眼认出这是重工皮肤 */
+  background-image:
+    linear-gradient(var(--line-soft) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line-soft) 1px, transparent 1px),
+    var(--fg-hazard);
+  background-size: 64px 64px, 64px 64px, 100% 6px;
+  background-repeat: repeat, repeat, no-repeat;
+  background-position: -1px -1px, -1px -1px, 0 0;
+  background-color: var(--bg-2);
+}
+[data-theme='mos-forge'] .sidebar > * { position: relative; z-index: 1; }
+[data-theme='mos-forge'] .topbar {
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.02);
+}
+
+/* ── 品牌区：方形徽标 + 切角 ── */
+[data-theme='mos-forge'] .brand { gap: 10px; padding: 8px 4px 10px; }
+[data-theme='mos-forge'] .brand-dot {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  border-radius: 0;
+  background: var(--accent);
+  -webkit-mask: url('/logo-mask.svg') center / contain no-repeat;
+  mask: url('/logo-mask.svg') center / contain no-repeat;
+  filter: drop-shadow(0 0 8px var(--fg-glow));
+}
+[data-theme='mos-forge'] .brand-dot::before,
+[data-theme='mos-forge'] .brand-dot::after { display: none; }
+[data-theme='mos-forge'] .brand-text {
+  font-family: var(--font-ui);
+  font-weight: 700;
+  letter-spacing: 2px;
+  font-size: 14px;
+  text-transform: uppercase;
+}
+[data-theme='mos-forge'] .brand-text::after {
+  content: 'IND';
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 5px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 1.5px;
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* ── 按钮：切角 + 机械按压 ── */
+[data-theme='mos-forge'] .btn {
+  border-radius: 0;
+  letter-spacing: .6px;
+  clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+  transition: background .12s, color .12s, transform .06s;
+}
+[data-theme='mos-forge'] .btn:active:not(:disabled) { transform: translateY(1px); }
+[data-theme='mos-forge'] .btn-primary {
+  background: linear-gradient(180deg, var(--accent-2), var(--accent));
+  color: #14100a;
+  font-weight: 700;
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+[data-theme='mos-forge'] .btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ffb866, var(--accent-2));
+  filter: none;
+}
+[data-theme='mos-forge'] .btn-ghost,
+[data-theme='mos-forge'] .btn-danger {
+  background: var(--bg-3);
+}
+[data-theme='mos-forge'] .btn-danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+}
+
+/* ── 图标按钮：方形 ── */
+[data-theme='mos-forge'] .icon-btn { border-radius: 0; }
+[data-theme='mos-forge'] .icon-btn:hover { background: var(--bg-4); color: var(--accent); }
+
+/* ── 新对话按钮：加宽字距，像启动开关 ── */
+[data-theme='mos-forge'] #btnNewChat {
+  height: 40px;
+  border-radius: 0;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  font-size: 12.5px;
+}
+
+/* ── 侧栏分段标签：刻度尺式 ── */
+[data-theme='mos-forge'] .side-tabs { gap: 0; padding: 0; }
+[data-theme='mos-forge'] .side-tabs::after {
+  background: var(--line);
+  height: 1px;
+}
+[data-theme='mos-forge'] .side-tab {
+  border-radius: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  padding: 9px 0 10px;
+  border-right: 1px solid var(--line-soft);
+}
+[data-theme='mos-forge'] .side-tab:last-child { border-right: none; }
+[data-theme='mos-forge'] .side-tab.active {
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+[data-theme='mos-forge'] .side-tab.active::after {
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 0;
+  background: var(--accent);
+}
+
+/* ── 会话列表：硬边 + 左侧琥珀指示条 ── */
+[data-theme='mos-forge'] .cl-group {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--muted-dim);
+  background: linear-gradient(var(--bg-2) 76%, transparent);
+}
+[data-theme='mos-forge'] .chat-item {
+  border-radius: 0;
+  border-left: 2px solid transparent;
+  padding: 8px 9px;
+}
+[data-theme='mos-forge'] .chat-item:hover {
+  background: var(--bg-3);
+  border-left-color: var(--muted-dim);
+}
+[data-theme='mos-forge'] .chat-item.active {
+  background: var(--accent-dim);
+  border-color: transparent;
+  border-left-color: var(--accent);
+  color: var(--text);
+}
+[data-theme='mos-forge'] .chat-item.active .ci-title { font-weight: 650; }
+[data-theme='mos-forge'] .cl-empty { border-radius: 0; border-style: dashed; }
+
+/* ── 侧栏底部：状态灯 + 刻度 ── */
+[data-theme='mos-forge'] .side-foot {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: .8px;
+  text-transform: uppercase;
+}
+[data-theme='mos-forge'] .side-foot .icon-btn { border-radius: 0; }
+[data-theme='mos-forge'] #statusDot {
+  border-radius: 0;
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 8px currentColor;
+}
+
+/* ── 顶栏：标题拉开字距 + 模型标签切角 ── */
+[data-theme='mos-forge'] .topbar-title {
+  font-family: var(--font-ui);
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 650;
+}
+[data-theme='mos-forge'] .topbar-model {
+  border-radius: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  background: var(--bg-3);
+  border-color: var(--line);
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+}
+[data-theme='mos-forge'] .bell-btn { border-radius: 0; }
+[data-theme='mos-forge'] .bell-badge {
+  border-radius: 0;
+  font-family: var(--mono);
+  background: var(--accent);
+  color: #14100a;
+}
+
+/* ── 消息：硬边气泡 + 侧向仪表条 ── */
+[data-theme='mos-forge'] .msg { margin-bottom: 26px; }
+[data-theme='mos-forge'] .msg-avatar {
+  border-radius: 0;
+  font-family: var(--mono);
+  border-color: var(--line);
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+}
+[data-theme='mos-forge'] .msg.user .msg-avatar {
+  background: var(--bg-3);
+  color: var(--text-2);
+  border-color: var(--line);
+}
+[data-theme='mos-forge'] .msg.assistant .msg-avatar {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 30%, var(--bg-3)), var(--bg-3));
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent);
+}
+[data-theme='mos-forge'] .msg-name {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+[data-theme='mos-forge'] .bubble {
+  border-radius: 0;
+  border-width: 1px;
+}
+[data-theme='mos-forge'] .msg.assistant .bubble {
+  background: var(--ai-bubble);
+  border-color: var(--ai-bubble-border);
+  border-left: 2px solid var(--accent);
+  border-top-left-radius: 0;
+}
+[data-theme='mos-forge'] .msg.user .bubble {
+  background: var(--user-bubble);
+  border-color: var(--user-bubble-border);
+  border-right: 2px solid var(--purple);
+  color: var(--text);
+  border-top-right-radius: 0;
+}
+/* 气泡右上角编号装饰：像面板上的检视标记 */
+[data-theme='mos-forge'] .msg.assistant .bubble { position: relative; }
+[data-theme='mos-forge'] .msg.assistant .bubble::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 9px;
+  height: 9px;
+  background: linear-gradient(225deg, var(--line) 50%, transparent 50%);
+  pointer-events: none;
+}
+
+/* ── 代码块：仪表屏 ── */
+[data-theme='mos-forge'] .code-block,
+[data-theme='mos-forge'] pre {
+  border-radius: 0;
+  border: 1px solid var(--line);
+  background:
+    repeating-linear-gradient(0deg, transparent 0 23px, rgba(255, 255, 255, 0.014) 23px 24px),
+    var(--code-bg);
+}
+[data-theme='mos-forge'] .code-head {
+  background: var(--code-head);
+  border-bottom: 1px solid var(--line);
+  letter-spacing: 1.2px;
+}
+[data-theme='mos-forge'] .code-lang {
+  color: var(--accent);
+  font-family: var(--mono);
+  text-transform: uppercase;
+}
+
+/* ── 欢迎页：斜纹警示带 + 大字距标题 ── */
+[data-theme='mos-forge'] .welcome { position: relative; }
+[data-theme='mos-forge'] .welcome::before {
+  content: '';
+  position: absolute;
+  inset: -36px -12px auto;
+  height: 5px;
+  background: var(--fg-hazard);
+  opacity: .7;
+  pointer-events: none;
+}
+[data-theme='mos-forge'] .welcome h1 {
+  font-family: var(--font-ui);
+  letter-spacing: 7px;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--text);
+}
+[data-theme='mos-forge'] .welcome h1::after { display: none; }
+[data-theme='mos-forge'] .wl-eyebrow {
+  font-family: var(--mono);
+  letter-spacing: 2.5px;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+[data-theme='mos-forge'] .wl-logo {
+  filter: drop-shadow(0 0 18px var(--fg-glow));
+}
+[data-theme='mos-forge'] .wl-card {
+  border-radius: 0;
+  background: var(--bg-2);
+  border-color: var(--line);
+  clip-path: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px);
+}
+[data-theme='mos-forge'] .wl-card:hover {
+  border-color: var(--accent);
+  background: var(--bg-3);
+  transform: none;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+[data-theme='mos-forge'] .wl-card-icon {
+  border-radius: 0;
+  background: var(--accent-dim);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+[data-theme='mos-forge'] .wl-card-title { letter-spacing: .6px; }
+[data-theme='mos-forge'] .wl-cap b {
+  font-family: var(--mono);
+  color: var(--accent);
+  letter-spacing: 1px;
+}
+[data-theme='mos-forge'] .wl-kbd kbd {
+  border-radius: 0;
+  border-color: var(--line);
+  background: var(--bg-3);
+}
+
+/* ── 输入区：厚边框 + 四角铆钉 ── */
+[data-theme='mos-forge'] .composer {
+  position: relative;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+[data-theme='mos-forge'] .composer-box {
+  position: relative;
+  border-radius: 0;
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.014), transparent 40%),
+    var(--bg-2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), inset 0 0 0 1px rgba(0, 0, 0, 0.4);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+}
+[data-theme='mos-forge'] .composer-box:focus-within {
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.03),
+    0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 0 20px rgba(255, 138, 31, 0.1);
+}
+/* 铆钉：左上 / 右下各一颗 */
+[data-theme='mos-forge'] .composer-box::before,
+[data-theme='mos-forge'] .composer-box::after {
+  content: '';
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  background: var(--fg-rivet);
+  border: 1px solid var(--line);
+}
+[data-theme='mos-forge'] .composer-box::before { left: 14px; top: 5px; }
+[data-theme='mos-forge'] .composer-box::after { right: 5px; bottom: 14px; }
+
+[data-theme='mos-forge'] .composer-box .send {
+  border-radius: 0;
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+}
+[data-theme='mos-forge'] .composer-box .attach { border-radius: 0; }
+[data-theme='mos-forge'] .composer-top .qp {
+  border-radius: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: .8px;
+  text-transform: uppercase;
+  background: var(--bg-2);
+}
+[data-theme='mos-forge'] .composer-top .qp:hover {
+  background: var(--bg-3);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ── 下栏：模型选择 / 权限 / 环 ── */
+[data-theme='mos-forge'] .model-pick {
+  border-radius: 0;
+  letter-spacing: .6px;
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+}
+[data-theme='mos-forge'] .model-pick:hover { border-color: var(--line); }
+[data-theme='mos-forge'] #modelPillLabel { font-family: var(--font-ui); letter-spacing: .5px; }
+[data-theme='mos-forge'] .mp-sub { font-family: var(--mono); letter-spacing: .4px; }
+[data-theme='mos-forge'] .mp-dot {
+  border-radius: 0;
+  width: 7px;
+  height: 7px;
+}
+[data-theme='mos-forge'] .perm-btn,
+[data-theme='mos-forge'] .ctx-ring-btn {
+  border-radius: 0;
+  font-family: var(--mono);
+  letter-spacing: .6px;
+  text-transform: uppercase;
+  font-size: 10px;
+}
+[data-theme='mos-forge'] .composer-bar .icon-btn { border-radius: 0; }
+
+/* 弹出菜单：硬边 + 顶部警示线 */
+[data-theme='mos-forge'] .model-menu,
+[data-theme='mos-forge'] .ctx-pop,
+[data-theme='mos-forge'] .perm-menu,
+[data-theme='mos-forge'] .agent-menu {
+  border-radius: 0;
+  border-color: var(--line);
+  background: var(--bg-2);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 18px 40px rgba(0, 0, 0, 0.6);
+  border-top: 2px solid var(--accent);
+}
+[data-theme='mos-forge'] .model-menu-item { border-radius: 0; }
+[data-theme='mos-forge'] .model-menu-item:hover { background: var(--bg-3); }
+[data-theme='mos-forge'] .model-menu-item.active {
+  background: var(--accent-dim);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+[data-theme='mos-forge'] .model-menu-sep { background: var(--line); }
+
+/* ── 抽屉 / 弹窗：切角 + 顶部警示带 ── */
+[data-theme='mos-forge'] .drawer,
+[data-theme='mos-forge'] .modal {
+  border-radius: 0;
+  border-color: var(--line);
+  background: var(--bg-2);
+  box-shadow: var(--shadow);
+}
+[data-theme='mos-forge'] .drawer-head,
+[data-theme='mos-forge'] .modal-head {
+  position: relative;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-3);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  height: 56px;
+}
+/* 斜纹警示带：贴在头部底边内侧，不参与布局、不被裁切 */
+[data-theme='mos-forge'] .drawer-head::before,
+[data-theme='mos-forge'] .modal-head::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--fg-hazard);
+  opacity: .8;
+  pointer-events: none;
+}
+[data-theme='mos-forge'] .drawer-tab {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+[data-theme='mos-forge'] .drawer-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+/* ── 表单控件：硬边 ── */
+[data-theme='mos-forge'] .field input[type=text],
+[data-theme='mos-forge'] .field input[type=password],
+[data-theme='mos-forge'] .field input[type=number],
+[data-theme='mos-forge'] .field select,
+[data-theme='mos-forge'] .field textarea,
+[data-theme='mos-forge'] .form input,
+[data-theme='mos-forge'] .form select,
+[data-theme='mos-forge'] .form textarea,
+[data-theme='mos-forge'] .select {
+  border-radius: 0;
+  border-color: var(--line);
+  background: var(--bg-3);
+}
+[data-theme='mos-forge'] .field input:focus,
+[data-theme='mos-forge'] .form input:focus,
+[data-theme='mos-forge'] .select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* ── 标签 / chip：全大写等宽 ── */
+[data-theme='mos-forge'] .chip,
+[data-theme='mos-forge'] .msg-status .chip,
+[data-theme='mos-forge'] .pv-kind {
+  border-radius: 0;
+  font-family: var(--mono);
+  letter-spacing: .8px;
+  text-transform: uppercase;
+  font-size: 10.5px;
+}
+
+/* ── 滑杆：方形拇指 + 刻度感 ── */
+[data-theme='mos-forge'] input[type='range'] { height: 20px; }
+[data-theme='mos-forge'] input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  background: var(--line);
+  border-radius: 0;
+}
+[data-theme='mos-forge'] input[type='range']::-webkit-slider-thumb {
+  width: 10px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 0;
+  background: var(--accent);
+  border: none;
+  box-shadow: 0 0 8px var(--fg-glow);
+}
+[data-theme='mos-forge'] input[type='range']::-moz-range-track {
+  height: 4px;
+  background: var(--line);
+  border-radius: 0;
+}
+[data-theme='mos-forge'] input[type='range']::-moz-range-thumb {
+  width: 10px;
+  height: 16px;
+  border-radius: 0;
+  background: var(--accent);
+  border: none;
+}
+
+/* ── 滚动条：细金属条 ── */
+[data-theme='mos-forge'] ::-webkit-scrollbar { width: 7px; height: 7px; }
+[data-theme='mos-forge'] ::-webkit-scrollbar-track { background: transparent; }
+[data-theme='mos-forge'] ::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 0;
+  border: none;
+}
+[data-theme='mos-forge'] ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+
+/* ── 外观面板：主题卡片加切角 ── */
+[data-theme='mos-forge'] .ap-card {
+  border-radius: 0;
+  border-color: var(--line);
+  background: var(--bg-2);
+}
+[data-theme='mos-forge'] .ap-card.active {
+  border-color: var(--accent);
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+[data-theme='mos-forge'] .ap-sw i { border-radius: 0; }
+[data-theme='mos-forge'] .ap-card-name { letter-spacing: 1px; }
+[data-theme='mos-forge'] .ap-chip,
+[data-theme='mos-forge'] .ap-seg { border-radius: 0; font-family: var(--mono); letter-spacing: .6px; }
+/* 开关：改成方形拨杆，像断路器 */
+[data-theme='mos-forge'] .ap-switch {
+  border-radius: 0;
+  width: 40px;
+  height: 20px;
+  flex-basis: 40px;
+  background: var(--bg-3);
+}
+[data-theme='mos-forge'] .ap-switch::after {
+  border-radius: 0;
+  width: 14px;
+  height: 14px;
+  top: 2px;
+  left: 2px;
+  background: var(--muted-dim);
+}
+[data-theme='mos-forge'] .ap-switch.on { background: var(--accent-dim); border-color: var(--accent); }
+[data-theme='mos-forge'] .ap-switch.on::after {
+  transform: translateX(20px);
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--fg-glow);
+}
+[data-theme='mos-forge'] .ap-sec-title {
+  font-family: var(--mono);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+}
+
+/* ── 预览 / 汇报 / 插件面板：硬边 ── */
+[data-theme='mos-forge'] .out-table-wrap,
+[data-theme='mos-forge'] .out-table,
+[data-theme='mos-forge'] .rp-card,
+[data-theme='mos-forge'] .rp-step,
+[data-theme='mos-forge'] .rp-next-btn {
+  border-radius: 0;
+}
+[data-theme='mos-forge'] .rp-card { border-color: var(--line); border-left: 2px solid var(--accent); }
+[data-theme='mos-forge'] .out-table th {
+  font-family: var(--mono);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  font-size: 10.5px;
+  color: var(--accent);
+}
+
+/* ── 后台管理：变量映射到重工色 ── */
+[data-theme='mos-forge'] {
+  --a-amber: #ff8a1f;
+  --a-amber2: #ffa64d;
+  --a-bg: #0c0e10;
+  --a-bg2: #131619;
+  --a-bg3: #1a1e22;
+  --a-line: #2e343a;
+  --a-text: #e4e7ea;
+  --a-text2: #a9b0b6;
+  --a-muted: #727a81;
+  --a-ok: #5fd08a;
+  --a-danger: #ff4d3d;
+  --a-warn: #ffc53d;
+  --a-cyan: #6fd3e8;
+  --a-ui: 'Bahnschrift', 'DIN Alternate', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --a-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+}
+
+/* ── 减少动效 ── */
+@media (prefers-reduced-motion: reduce) {
+  [data-theme='mos-forge'] * { animation: none !important; }
+}
+
+/* ── 移动端 ── */
+@media (max-width: 760px) {
+  [data-theme='mos-forge'] .welcome h1 { letter-spacing: 4px; }
+  [data-theme='mos-forge'] .brand-text::after { display: none; }
+}

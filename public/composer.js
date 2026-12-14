@@ -386,7 +386,11 @@
           updateCtxRing();
           loadAgents();
         };
-        window.Composer = { reloadAgents: loadAgents };
+        // 合并而不是替换：原来这里直接 `window.Composer = { reloadAgents }`，
+        // 把文件末尾导出的 updateModelPill / updateCtxRing 等方法全丢了，
+        // 300ms 之后只要 app.js 调 Composer.updateModelPill 就 TypeError，
+        // 表现为「点会话列表打不开对话」。
+        window.Composer = Object.assign(window.Composer || {}, { reloadAgents: loadAgents });
       }
     }, 300);
   }

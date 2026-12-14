@@ -74,5 +74,33 @@ t('含浅色主题', presetIds.some((x) => /light/.test(x)), presetIds);
 t('含深色主题', presetIds.some((x) => /dark|slate|oled/.test(x)), presetIds);
 console.log('  主题:', presetIds.join(', '));
 
+console.log('\n【8】重工皮肤（mos-forge）');
+const forge = fs.readFileSync(path.join(__dirname, '../../public/forge.css'), 'utf8');
+const indexHtml = html;
+
+t('预设已注册', presetIds.includes('mos-forge'), presetIds);
+t('预设名含「重工」', /铁砧\s*·\s*重工/.test(js));
+t('皮肤文件已引入', /href="\/forge\.css/.test(indexHtml));
+t('皮肤限定在 forge 主题下', (forge.match(/\[data-theme='mos-forge'\]/g) || []).length > 20, (forge.match(/\[data-theme='mos-forge'\]/g) || []).length);
+
+// 令牌完整性：与其他主题用同一套变量名，避免遗漏导致回落到默认值
+const forgeBlock = /\[data-theme='mos-forge'\]\s*\{([\s\S]*?)\n\}/.exec(forge);
+const block = forgeBlock ? forgeBlock[1] : '';
+const REQUIRED_TOKENS = ['--bg', '--bg-2', '--bg-3', '--bg-4', '--line', '--line-soft',
+  '--text', '--text-2', '--muted', '--muted-dim', '--accent', '--accent-2', '--accent-dim',
+  '--danger', '--ok', '--warn', '--purple', '--user-bubble', '--user-bubble-border',
+  '--ai-bubble', '--ai-bubble-border', '--code-bg', '--code-head', '--shadow', '--radius'];
+const missing = REQUIRED_TOKENS.filter((k) => !new RegExp(k.replace(/-/g, '\\-') + '\\s*:').test(block));
+t('色彩令牌齐全', missing.length === 0, missing);
+
+t('主色是警示琥珀', /--accent:\s*#ff8a1f/i.test(block));
+t('底色是枪灰', /--bg:\s*#0c0e10/i.test(block));
+t('近直角', /--radius:\s*2px/.test(block));
+t('圆角档位被覆盖', /html\[data-theme='mos-forge'\]\[data-radius/.test(forge));
+t('有斜纹警示带', /--fg-hazard/.test(forge));
+t('有铆钉装饰', /--fg-rivet/.test(forge));
+t('有切角', /clip-path:\s*polygon/.test(forge));
+t('广告清洗器没被主题覆盖 style', !/--fg-hazard[^;]*;[\s\S]{0,200}style\s*=/.test(forge));
+
 console.log(`\n${'═'.repeat(46)}\n  通过 ${pass} / 失败 ${fail}\n${'═'.repeat(46)}`);
 process.exit(fail ? 1 : 0);
