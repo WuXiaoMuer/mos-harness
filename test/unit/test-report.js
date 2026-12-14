@@ -151,6 +151,17 @@ t('产物名正确', real.artifacts[0].name === 'report.md', real.artifacts[0]);
 t('工具失败记入 issues', real.issues.some((i) => i.kind === 'tool'), real.issues);
 t('有产物时不再推「扩展成果」', !real.nextSteps.some((n) => n.kind === 'extend'), real.nextSteps.map((n) => n.kind));
 
+console.log('\n【13b】output 为 JSON 字符串时也能提取产物');
+const strOut = R.build([
+  { type: 'node.tool', phase: 'result', name: 'fs_write', ok: true, output: JSON.stringify({ path: 'out/r.md', bytes: 42 }) },
+  { type: 'node.tool', phase: 'result', name: 'fs_edit', ok: true, output: JSON.stringify({ path: 'out/r.md', replaced: 1 }) },
+  { type: 'node.tool', phase: 'result', name: 'fs_read', ok: true, output: JSON.stringify({ path: 'not-artifact.md', content: 'x' }) },
+], { goal: '字符串 output' });
+t('字符串 output 提取到产物', strOut.artifacts.length === 1, strOut.artifacts);
+t('产物路径正确', strOut.artifacts[0].path === 'out/r.md', strOut.artifacts[0]);
+t('重复路径去重', strOut.artifacts.length === 1);
+t('fs_read 不算产物', !strOut.artifacts.some((a) => a.path === 'not-artifact.md'));
+
 console.log('\n【14】node.tool 的 start 阶段不重复计数');
 const onlyStart = R.build([
   { type: 'node.tool', phase: 'start', name: 'fs_list' },
