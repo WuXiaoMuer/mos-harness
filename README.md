@@ -99,6 +99,47 @@ MOYUHUT_API_KEY=sk-your-moyuhut-key-here
 
 ## 功能
 
+### 插件与工具工坊
+
+**插件**：放在 `data/plugins/<id>/` 下有 `manifest.json` 和入口 js 的目录式扩展。
+
+```js
+// data/plugins/demo/index.js
+module.exports = {
+  tools: [{ name: 'my_tool', desc: '...', args: {}, async run(a) { return '...'; } }],
+  hooks: { 'run.start': async (ctx) => {} },   // 数组或对象写法都行
+  async setup({ id, dir }) {},
+  async teardown() {},
+};
+```
+
+- 沙箱执行，`require` / `process` / `globalThis` 全部禁用
+- 声明式权限：`net`（限 http/https）、`fs`（只能访问插件目录）、`shell`（限时 30s）
+- 安装即加载，改源码后点「重载」生效，支持禁用/卸载
+- 内置工具名是保留位，插件不能覆盖
+
+**工具工坊（AI 自造工具）**：AI 在对话中调用 `tool_forge` 写一个新工具并注册，
+下一轮就能调用。流程：`validate → scan → syntax → test → active`，
+试跑通过才落盘注册。沙箱内置 `sys` 对象（`sys.platform` / `sys.cpus()` 等）
+让 AI 能写系统信息类工具，同时仍拦住 `require`。
+
+### 输出预览与任务汇报
+
+- 工具返回的结构化结果自动渲染成表格 / 代码块 / 列表 / 键值对，敏感字段自动脱敏
+- 任务结束自动展示汇报卡：目标、耗时、步骤、工具调用、产物、问题、下一步建议
+
+### 沙箱安全
+
+插件与自造工具都跑在 `lib/sandbox.js` 里。**宿主对象一个都不进沙箱**——
+沙箱内部 `runInContext` 生成自己的包装函数，宿主只在闭包里登记能力，
+桥用完立即删除。沙箱模式由 `MOS_SANDBOX_MODE` 控制：
+
+| 模式 | 说明 |
+|---|---|
+| `strict`（默认） | 完全隔离 |
+| `compat` | 额外给真实 Buffer（仍封 constructor） |
+| `off` | 关闭沙箱，仅本地调试 |
+
 ### 对话
 - **多配置**：默认六个，可任意新建 / 编辑 / 删除 / 切换，每个会话记住自己用的配置
 - **流式输出**：思维链单独折叠展示，正文逐字流式
