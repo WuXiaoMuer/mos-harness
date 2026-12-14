@@ -124,8 +124,11 @@
 .adm-t { font-size: 13.5px; color: var(--a-text); font-weight: 500; }
 .adm-hint { font-size: 11px; color: var(--a-muted); margin-top: 14px; line-height: 1.7; text-align: center; }
 
-/* 状态标签：开启/关闭、可用/冷却/熔断 */
-.chip {
+/* 状态标签：开启/关闭、可用/冷却/熔断
+   注意：必须限定在 .adm-root 内。裸 .chip 会污染聊天区的 chip
+   （theme.js / panels2.js / ext.js / agents-ui.js 都在用），
+   导致后台一开，侧栏和外层面板的标签都被加圆点、换成后台配色。 */
+.adm-root .chip, .adm-mask .chip {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 2px 9px; border-radius: 2px;
   font-family: var(--a-mono); font-size: 10.5px; letter-spacing: .8px;
@@ -133,14 +136,14 @@
   border: 1px solid var(--a-line);
   color: var(--a-muted); background: var(--a-bg);
 }
-.chip::before {
+.adm-root .chip::before, .adm-mask .chip::before {
   content: ''; width: 5px; height: 5px; border-radius: 50%;
   background: currentColor; opacity: .85;
 }
-.chip.ok { color: var(--a-ok); border-color: rgba(69, 212, 160, .35); background: rgba(69, 212, 160, .07); }
-.chip.warn { color: var(--a-warn); border-color: rgba(242, 192, 98, .35); background: rgba(242, 192, 98, .07); }
-.chip.danger { color: var(--a-danger); border-color: rgba(255, 90, 77, .35); background: rgba(255, 90, 77, .07); }
-.chip.danger::before { animation: chipPulse 1.6s ease-in-out infinite; }
+.adm-root .chip.ok, .adm-mask .chip.ok { color: var(--a-ok); border-color: rgba(69, 212, 160, .35); background: rgba(69, 212, 160, .07); }
+.adm-root .chip.warn, .adm-mask .chip.warn { color: var(--a-warn); border-color: rgba(242, 192, 98, .35); background: rgba(242, 192, 98, .07); }
+.adm-root .chip.danger, .adm-mask .chip.danger { color: var(--a-danger); border-color: rgba(255, 90, 77, .35); background: rgba(255, 90, 77, .07); }
+.adm-root .chip.danger::before, .adm-mask .chip.danger::before { animation: chipPulse 1.6s ease-in-out infinite; }
 @keyframes chipPulse { 0%,100% { opacity: .85; } 50% { opacity: .25; } }
 
 .adm-warn {
