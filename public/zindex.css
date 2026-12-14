@@ -20,6 +20,10 @@
 
 /* 普通浮层 */
 .ctx-menu, .dropdown, .popover, .autocomplete { z-index: 50; }
+/* 输入区弹出的菜单：模型 / Agent / 权限 / 上下文。
+   原来这些在各自 CSS 里写死 200~300，会盖住 z-index 70 的抽屉。
+   这里统一收到普通浮层（50），抽屉打开时它们不该浮在最上面。 */
+.model-menu, .ctx-pop, .perm-menu, .agent-menu { z-index: 50 !important; }
 
 /* 全屏后台 */
 .adm-root { z-index: 60 !important; }

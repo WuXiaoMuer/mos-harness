@@ -246,8 +246,14 @@ async function newChat() {
   $('input').focus();
 }
 
+// 会话切换序号：快速连点 A→B 时，A 的慢响应不能覆盖已经切到的 B
+let openChatSeq = 0;
+
 async function openChat(id) {
+  const seq = ++openChatSeq;
   const j = await api('GET', '/api/chats/' + id);
+  // 期间用户又点了别的会话，丢弃这次结果
+  if (seq !== openChatSeq) return;
   state.chat = j.chat;
   if (j.chat.configId && state.configs.some((c) => c.id === j.chat.configId)) {
     state.activeId = j.chat.configId;
@@ -259,6 +265,7 @@ async function openChat(id) {
     j.chat.unread = false;
   }
   await loadChats();
+  if (seq !== openChatSeq) return;
   renderMessages();
   $('sidebar').classList.remove('open');
 }
@@ -852,6 +859,10 @@ async function send() {
     return alert(`「${cfg.name}」不支持文本对话，请切换到 Nex-N2.6 或 MOSS-VL-1.0`);
   }
 
+  // 固化本次发送所属的会话 id：流式过程中用户可能切走，
+  // 收尾时不能再用 state.chat（那已经是另一个会话了）。
+  const sendChatId = state.chat.id;
+
   input.value = '';
   autoGrow();
   state.pendingImages = [];
@@ -963,7 +974,7 @@ async function send() {
   // 任务中心记录 + 会话列表转动环
   const taskTitle = (text || '图片对话').slice(0, 40);
   const task = window.Notify?.addTask({
-    chatId: state.chat.id,
+    chatId: sendChatId,
     title: taskTitle,
     model: cfg.model,
   });
@@ -1040,8 +1051,11 @@ async function send() {
         } else if (ev.type === 'usage') {
           asstMsg.usage = ev.usage;
         } else if (ev.type === 'title') {
-          $('chatTitle').textContent = ev.title;
-          if (state.chat) state.chat.title = ev.title;
+          // 只在用户还停在这个会话时才改标题，避免把别的会话标题覆盖掉
+          if (state.chat && state.chat.id === sendChatId) {
+            $('chatTitle').textContent = ev.title;
+            state.chat.title = ev.title;
+          }
         } else if (ev.type === 'context') {
           // 上下文注入提示
           const chips = asstNode.querySelector('.ctx-chips') || (() => {
@@ -1074,7 +1088,7 @@ async function send() {
           if (asstMsg._progress) asstMsg._progress.setPercent(ev.percent, ev.status);
           if (state.currentTask) {
             window.Notify?.updateTask(state.currentTask.id, { percent: ev.percent });
-            updateChatRing(state.chat.id, ev.percent, 'running');
+            updateChatRing(sendChatId, ev.percent, 'running');
           }
 
         } else if (ev.type === 'trace') {
@@ -1165,7 +1179,7 @@ async function send() {
         steps,
         files: asstMsg.files || [],
       });
-      updateChatRing(state.chat.id, 100, errored ? 'err' : 'done');
+      updateChatRing(sendChatId, 100, errored ? 'err' : 'done');
       state.currentTask = null;
     }
 
@@ -1197,7 +1211,10 @@ async function send() {
     if (asstNode.parentNode) asstNode.parentNode.replaceChild(fresh, asstNode);
 
     await loadChats();
-    $('chatTitle').textContent = state.chat.title;
+    // 只在还停在原会话时才改标题：切走了就别动当前标题
+    if (state.chat && state.chat.id === sendChatId) {
+      $('chatTitle').textContent = state.chat.title;
+    }
     scrollToBottom();
     $('input').focus();
   }

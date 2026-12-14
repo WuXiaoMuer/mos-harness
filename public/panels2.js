@@ -735,9 +735,11 @@
 
         const info = el('div');
         info.style.cssText = 'margin-top:18px;font-size:12px;color:var(--muted);font-family:var(--mono);line-height:1.9';
-        info.innerHTML =
-          `<div>监听: ${remote.lanIp}:${remote.port}</div>` +
-          `<div>局域网访问: http://${remote.lanIp}:${remote.port}</div>`;
+        // 用 textContent 构造：lanIp/port 虽来自服务端环境，也不拼进 innerHTML
+        const line1 = el('div', null, `监听: ${remote.lanIp}:${remote.port}`);
+        const line2 = el('div', null, `局域网访问: http://${remote.lanIp}:${remote.port}`);
+        info.appendChild(line1);
+        info.appendChild(line2);
         box.appendChild(info);
       }
 

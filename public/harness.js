@@ -26,11 +26,19 @@
   };
 
   /** 读 SSE 事件流；每个事件回调一次 */
-  async function streamAgent(url, body, onEvent) {
+  /**
+   * 流式执行 agent 请求。
+   * @param {string} url
+   * @param {object} body
+   * @param {(ev:object)=>void} onEvent
+   * @param {AbortSignal} [signal] 用于用户主动取消 / 关闭面板时中断
+   */
+  async function streamAgent(url, body, onEvent, signal) {
     const res = await (window.authFetch || fetch)(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal,
     });
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
@@ -39,14 +47,17 @@
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = '';
+    // 心跳是 `: keepalive` 注释行，不是 data:，解析时会被自动跳过。
+    // 这里用正则切分以兼容 \r\n\r\n 的代理响应。
+    const SEP = /\r?\n\r?\n/;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       buf += dec.decode(value, { stream: true });
-      let idx;
-      while ((idx = buf.indexOf('\n\n')) >= 0) {
-        const raw = buf.slice(0, idx).trim();
-        buf = buf.slice(idx + 2);
+      let m;
+      while ((m = SEP.exec(buf))) {
+        const raw = buf.slice(0, m.index).trim();
+        buf = buf.slice(m.index + m[0].length);
         if (!raw.startsWith('data:')) continue;
         let ev;
         try {
@@ -56,6 +67,10 @@
         }
         onEvent(ev);
       }
+    }
+    // 末尾可能没有分隔符，冲刷一次
+    if (buf.trim().startsWith('data:')) {
+      try { onEvent(JSON.parse(buf.trim().slice(5).trim())); } catch { /* ignore */ }
     }
   }
 
@@ -611,13 +626,29 @@ if (payload.text && payload.text.includes('敏感词')) {
         box.appendChild(finalBox);
 
         const btn = el('button', 'btn btn-primary', '启动执行器');
+        let running = null;   // { ctrl, stopBtn }
+        const stopBtn = el('button', 'btn btn-sm', '停止');
+        stopBtn.style.cssText = 'margin-left:8px;display:none';
+        stopBtn.onclick = () => {
+          if (running) {
+            running.ctrl.abort();
+            stopBtn.textContent = '已停止';
+          }
+        };
+
         btn.onclick = async () => {
+          if (running) return;
           if (!ta.value.trim()) return alert('先写任务');
           btn.disabled = true;
           btn.textContent = '执行中…';
+          stopBtn.style.display = '';
+          stopBtn.textContent = '停止';
           logBox.innerHTML = '';
           finalBox.textContent = '';
           planBox.innerHTML = '';
+
+          const ctrl = new AbortController();
+          running = { ctrl, stopBtn };
 
           try {
             await streamAgent(
@@ -671,15 +702,23 @@ if (payload.text && payload.text.includes('敏感词')) {
                 );
                 logBox.appendChild(line);
                 logBox.scrollTop = logBox.scrollHeight;
-              }
+              },
+              ctrl.signal
             );
           } catch (e) {
-            finalBox.textContent = '执行失败：' + e.message;
+            if (e && e.name === 'AbortError') {
+              finalBox.textContent = '已停止执行';
+            } else {
+              finalBox.textContent = '执行失败：' + e.message;
+            }
           }
+          running = null;
+          stopBtn.style.display = 'none';
           btn.disabled = false;
           btn.textContent = '启动执行器';
         };
         box.appendChild(btn);
+        box.appendChild(stopBtn);
       }
 
       if (key === 'runs') {

@@ -131,6 +131,9 @@
 
   function closeModelMenu() {
     if (modelMenu) {
+      // 统一解绑 document 监听：原来只在「点外部」那条路径里 remove，
+      // 用 toggle 关或选中菜单项关的时候监听器会一直留着。
+      if (modelMenu._onDoc) document.removeEventListener('mousedown', modelMenu._onDoc);
       modelMenu.remove();
       modelMenu = null;
     }
@@ -204,8 +207,8 @@
     const close = (ev) => {
       if (menu.contains(ev.target) || ev.target === anchor) return;
       closeModelMenu();
-      document.removeEventListener('mousedown', close);
     };
+    menu._onDoc = close;
     setTimeout(() => document.addEventListener('mousedown', close), 0);
   }
 
@@ -288,7 +291,11 @@
   }
 
   function closeAgentMenu() {
-    if (agentMenu) { agentMenu.remove(); agentMenu = null; }
+    if (agentMenu) {
+      if (agentMenu._onDoc) document.removeEventListener('mousedown', agentMenu._onDoc);
+      agentMenu.remove();
+      agentMenu = null;
+    }
     const b = $('btnAgentPick'); if (b) b.setAttribute('aria-expanded', 'false');
   }
 
@@ -333,8 +340,8 @@
     const close = (ev) => {
       if (menu.contains(ev.target) || ev.target === anchor) return;
       closeAgentMenu();
-      document.removeEventListener('mousedown', close);
     };
+    menu._onDoc = close;
     setTimeout(() => document.addEventListener('mousedown', close), 0);
   }
 
@@ -358,8 +365,13 @@
       toggleCtxPop(ring);
     };
 
-    // 定期刷新环（对话中 token 增长）
-    setInterval(updateCtxRing, 1200);
+    // 定期刷新环（对话中 token 增长）。
+    // 页面隐藏时跳过——后台标签页没必要每 1.2 秒扫一遍全部消息估算 token。
+    const ringTimer = setInterval(() => {
+      if (document.hidden) return;
+      updateCtxRing();
+    }, 1200);
+    window.addEventListener('pagehide', () => clearInterval(ringTimer));
 
     // 挂到 App 以便别处触发刷新
     const hook = setInterval(() => {

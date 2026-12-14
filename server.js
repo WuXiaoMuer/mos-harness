@@ -1724,29 +1724,64 @@ function sendJson(res, code, obj) {
   res.end(buf);
 }
 
-function readBody(req, limit = 32 * 1024 * 1024) {
-  return new Promise((resolve, reject) => {
+/**
+ * 把文件流管道到响应，带错误处理。
+ * 原来 createReadStream(...).pipe(res) 没有 error 监听：
+ * stat 与 open 之间文件被删/无权限时流报错没人接，res 永不结束，
+ * 连接挂到 requestTimeout，还会触发全局 uncaughtException。
+ */
+function pipeFileStream(stream, res) {
+  stream.on('error', () => {
+    try {
+      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      if (!res.writableEnded) res.end();
+    } catch { /* 连接已断 */ }
+    try { res.destroy(); } catch { /* ignore */ }
+  });
+  res.on('close', () => { try { stream.destroy(); } catch { /* ignore */ } });
+  stream.pipe(res);
+  return stream;
+}
+
+function readBody(req, limit = 32 * 1024 * 1024) {  return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let done = false;
+    const fail = (err) => {
+      if (done) return;
+      done = true;
+      reject(err);
+    };
     req.on('data', (c) => {
+      if (done) return;
       size += c.length;
       if (size > limit) {
-        reject(new Error('请求体过大'));
+        // 超过上限：回 413 再断开，而不是直接 destroy 让客户端看到连接重置
+        try {
+          if (req.res && !req.res.headersSent) {
+            req.res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+            req.res.end(JSON.stringify({ ok: false, error: '请求体过大' }));
+          }
+        } catch { /* 连接已断 */ }
         req.destroy();
+        fail(Object.assign(new Error('请求体过大'), { status: 413 }));
         return;
       }
       chunks.push(c);
     });
     req.on('end', () => {
+      if (done) return;
       const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw) return resolve({});
       try {
+        done = true;
         resolve(JSON.parse(raw));
       } catch (e) {
-        reject(new Error('JSON 解析失败: ' + e.message));
+        fail(new Error('请求体格式错误'));
       }
     });
-    req.on('error', reject);
+    req.on('error', (e) => fail(e));
+    req.on('aborted', () => fail(new Error('请求被中断')));
   });
 }
 
@@ -2569,14 +2604,14 @@ async function handleApi(req, res, url) {
         const end = m[2] ? Math.min(parseInt(m[2], 10), st.size - 1) : st.size - 1;
         if (start >= 0 && end >= start && start < st.size) {
           res.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
-          return fs.createReadStream(abs, { start, end }).pipe(res);
+          return pipeFileStream(fs.createReadStream(abs, { start, end }), res);
         }
         res.writeHead(416, { 'Content-Range': `bytes */${st.size}` });
         return res.end();
       }
     }
     res.writeHead(200, { 'Content-Length': st.size });
-    return fs.createReadStream(abs).pipe(res);
+    return pipeFileStream(fs.createReadStream(abs), res);
   }
 
   // 删除最后一条助手消息（重试用）
@@ -4796,7 +4831,11 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
     return await serveStatic(req, res, url.pathname);
   } catch (e) {
-    if (!res.headersSent) sendJson(res, 500, { ok: false, error: e.message });
+    // 顶层兜底：把内部错误细节写日志，只给客户端一个带 ref 的通用错误，
+    // 避免 ENOENT 绝对路径、上游 key 报错原文之类泄漏出去。
+    const ref = Math.random().toString(36).slice(2, 10);
+    console.error('[req:error]', ref, e && e.stack || e);
+    if (!res.headersSent) sendJson(res, 500, { ok: false, error: '服务内部错误', ref });
     else if (!res.writableEnded) res.end();
   }
 });
