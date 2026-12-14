@@ -127,5 +127,42 @@ const sum = R.build([
 t('含目标', sum.summary.includes('测试目标'), sum.summary);
 t('含步数', sum.summary.includes('1 步'), sum.summary);
 
+console.log('\n【13】执行器真实事件格式（node.tool / usage）');
+const realEvents = [
+  { type: 'plan.created', plan: { nodes: [{ id: 'n1' }, { id: 'n2' }] } },
+  { type: 'node.start', nodeId: 'n1', title: '扫描' },
+  { type: 'node.tool', nodeId: 'n1', phase: 'start', name: 'fs_list' },
+  { type: 'node.tool', nodeId: 'n1', phase: 'result', name: 'fs_list', ok: true, ms: 3, preview: { kind: 'list', items: [{}, {}] } },
+  { type: 'node.tool', nodeId: 'n1', phase: 'result', name: 'fs_read', ok: true, ms: 2, preview: { kind: 'code' } },
+  { type: 'node.tool', nodeId: 'n1', phase: 'result', name: 'fs_write', ok: true, ms: 4, output: { path: 'report.md', bytes: 100 } },
+  { type: 'node.tool', nodeId: 'n1', phase: 'result', name: 'fs_read', ok: false, error: '文件不存在' },
+  { type: 'node.done', nodeId: 'n1', status: 'done', ms: 5000 },
+  { type: 'usage', usage: { total_tokens: 3200, prompt_tokens: 2000, completion_tokens: 1200 } },
+  { type: 'run.result', ok: true },
+];
+const real = R.build(realEvents, { goal: '真实格式测试' });
+
+t('toolCalls 不再为 0', real.stats.toolCalls === 4, real.stats.toolCalls);
+t('toolFailed 正确', real.stats.toolFailed === 1, real.stats.toolFailed);
+t('tokens 有值', real.stats.tokens === 3200, real.stats.tokens);
+t('从 fs_write 提取产物', real.artifacts.length === 1, real.artifacts);
+t('产物路径正确', real.artifacts[0].path === 'report.md', real.artifacts[0]);
+t('产物名正确', real.artifacts[0].name === 'report.md', real.artifacts[0]);
+t('工具失败记入 issues', real.issues.some((i) => i.kind === 'tool'), real.issues);
+t('有产物时不再推「扩展成果」', !real.nextSteps.some((n) => n.kind === 'extend'), real.nextSteps.map((n) => n.kind));
+
+console.log('\n【14】node.tool 的 start 阶段不重复计数');
+const onlyStart = R.build([
+  { type: 'node.tool', phase: 'start', name: 'fs_list' },
+  { type: 'node.tool', phase: 'start', name: 'fs_read' },
+], { goal: 'x' });
+t('start 不计入调用数', onlyStart.stats.toolCalls === 0, onlyStart.stats.toolCalls);
+
+console.log('\n【15】guard.scan 事件记入问题');
+const guarded = R.build([
+  { type: 'guard.scan', level: 'high', reasons: ['要求忽略指令'] },
+], { goal: 'x' });
+t('可疑内容进 issues', guarded.issues.some((i) => i.kind === 'guard'), guarded.issues);
+
 console.log(`\n${'═'.repeat(46)}\n  通过 ${pass} / 失败 ${fail}\n${'═'.repeat(46)}`);
 process.exit(fail ? 1 : 0);
