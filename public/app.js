@@ -965,6 +965,12 @@ async function send() {
   state.streaming = true;
   $('btnSend').classList.add('hidden');
   $('btnStop').classList.remove('hidden');
+  // 无障碍：流式期间标记忙碌，屏幕阅读器不会播报「发送」按钮可用
+  const inputEl = $('input');
+  if (inputEl) {
+    inputEl.setAttribute('aria-busy', 'true');
+    inputEl.setAttribute('aria-disabled', 'true');
+  }
   setStatus('生成中…', 'busy');
 
   // 顶部扫光进度条
@@ -1167,6 +1173,11 @@ async function send() {
     if (watchdog) clearInterval(watchdog);
     $('btnSend').classList.remove('hidden');
     $('btnStop').classList.add('hidden');
+    const inputEl2 = $('input');
+    if (inputEl2) {
+      inputEl2.removeAttribute('aria-busy');
+      inputEl2.removeAttribute('aria-disabled');
+    }
     setStatus(errored ? '出错' : '就绪', errored ? 'err' : 'ok');
 
     // 收尾：进度条、任务、会话环
