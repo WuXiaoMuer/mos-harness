@@ -99,6 +99,21 @@ async function expectErr(fn, status) {
     t('admin 不能删同级', d2 && d2.status === 403, d2 && d2.message);
   }
 
+  console.log('\n【8.6】邀请码撤销');
+  {
+    await A.setRegistration('invite');
+    const c1 = await A.createInvite();
+    t('创建邀请码', typeof c1 === 'string' && c1.length > 0, c1);
+    const list1 = await A.listInvites();
+    t('列表包含新码', list1.includes(c1));
+    const rv = await A.revokeInvite(c1);
+    t('撤销成功', rv.ok === true && rv.remaining >= 0, rv);
+    const list2 = await A.listInvites();
+    t('撤销后不在列表', !list2.includes(c1));
+    const bad = await expectErr(() => A.revokeInvite(''), 400);
+    t('空码报错', bad && bad.status === 400, bad && bad.message);
+  }
+
   console.log('【6】改密 / 删除 / 列表');
   await A.changePassword(bob.id, 'bobpass123', 'newbobpass1');
   e = await expectErr(() => A.login({ username: 'bob', password: 'bobpass123' }), 401);

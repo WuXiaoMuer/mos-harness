@@ -2153,6 +2153,19 @@ async function handleApi(req, res, url) {
   if (p === '/api/registration/invite' && method === 'POST') {
     return sendJson(res, 200, { ok: true, code: await authlib.createInvite() });
   }
+  // 撤销一个未使用的邀请码
+  if (p === '/api/registration/invite' && method === 'DELETE') {
+    const body = await readBody(req);
+    try {
+      return sendJson(res, 200, await authlib.revokeInvite(body.code));
+    } catch (e) {
+      return sendJson(res, e.status || 400, { ok: false, error: e.message });
+    }
+  }
+  // 列出未使用邀请码（GET /api/registration 已返回 invites，这里给个独立入口）
+  if (p === '/api/registration/invites' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, invites: await authlib.listInvites() });
+  }
   if (p === '/api/registration' && method === 'GET') {
     const st = await authlib.load();
     return sendJson(res, 200, { ok: true, mode: st.registration || 'invite', invites: st.invites || [] });

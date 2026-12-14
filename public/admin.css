@@ -357,3 +357,22 @@
 .adm-captcha-img svg { display: block; }
 .adm-captcha input { flex: 1; min-width: 0; }
 .adm-captcha .adm-btn-ghost { flex: 0 0 auto; white-space: nowrap; }
+
+/* 邀请码列表：每个码一个 chip，带撤销按钮 */
+.adm-invites {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 10px;
+}
+.adm-invite-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 6px 3px 9px;
+  border: 1px solid var(--a-line); border-radius: 2px;
+  background: var(--a-bg3);
+  font-family: var(--a-mono); font-size: 12px; color: var(--a-amber);
+}
+.adm-invite-chip code { font-family: inherit; letter-spacing: 1px; }
+.adm-invite-x {
+  border: none; background: transparent; cursor: pointer;
+  color: var(--a-muted); font-size: 12px; line-height: 1; padding: 2px 4px;
+}
+.adm-invite-x:hover { color: #e5534b; }

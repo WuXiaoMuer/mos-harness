@@ -445,7 +445,29 @@
       regRow.appendChild(gen);
     }
     regPanel.appendChild(regRow);
-    if (reg.invites?.length) regPanel.appendChild(el('div', 'adm-m', '未使用邀请码：' + reg.invites.join(' · ')));
+    if (reg.invites?.length) {
+      const invWrap = el('div', 'adm-invites');
+      invWrap.appendChild(el('span', 'adm-m', '未使用邀请码：'));
+      for (const code of reg.invites) {
+        const chip = el('span', 'adm-invite-chip');
+        chip.appendChild(el('code', null, code));
+        if (isOwner) {
+          const x = el('button', 'adm-invite-x', '✕');
+          x.title = '撤销此邀请码';
+          x.onclick = async () => {
+            try {
+              await api('/api/registration/invite', { method: 'DELETE', body: JSON.stringify({ code }) });
+              switchTab('accounts');
+            } catch (e) { alert('撤销失败：' + e.message); }
+          };
+          chip.appendChild(x);
+        }
+        invWrap.appendChild(chip);
+      }
+      regPanel.appendChild(invWrap);
+    } else {
+      regPanel.appendChild(el('div', 'adm-m', '暂无未使用的邀请码'));
+    }
     box.appendChild(regPanel);
 
     // 新建用户（admin 以上）
