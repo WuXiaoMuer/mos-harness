@@ -210,6 +210,36 @@ function makeModel(counts, delay = 60) {
 
   ck('清理不抛错', await ex3._pruneRuns(5, 14).then(() => true).catch(() => false));
 
+  // ── 节点工具过滤 ──
+  console.log('\n【6】节点工具过滤');
+  const allTools = [
+    { function: { name: 'fs_list' } },
+    { function: { name: 'fs_read' } },
+    { function: { name: 'fs_write' } },
+    { function: { name: 'shell_exec' } },
+    { function: { name: 'net_fetch' } },
+  ];
+  const f1 = ex3._toolsForNode({ tools: ['fs_read'] }, allTools);
+  ck('精确匹配', f1.length === 1 && f1[0].function.name === 'fs_read', f1.map((t) => t.function.name));
+
+  const f2 = ex3._toolsForNode({ tools: ['fs_*'] }, allTools);
+  ck('通配匹配', f2.length === 3, f2.map((t) => t.function.name));
+
+  const f3 = ex3._toolsForNode({ tools: ['fs'] }, allTools);
+  ck('组名前缀简写', f3.length === 3, f3.map((t) => t.function.name));
+
+  const f4 = ex3._toolsForNode({ tools: [] }, allTools);
+  ck('空列表给全部', f4.length === 5, f4.length);
+
+  // 关键回归：规划器编了不存在的工具名，不能把工具全砍光
+  // 注意 shell 会按前缀匹配到 shell_exec，所以用真正不存在的名字
+  const f5 = ex3._toolsForNode({ tools: ['grep', 'list_dir', 'ripgrep'] }, allTools);
+  ck('不存在的工具名 → 回退全部', f5.length === 5, f5.length);
+  const f5b = ex3._toolsForNode({ tools: ['shell'] }, allTools);
+  ck('shell 前缀匹配 shell_exec', f5b.length === 1 && f5b[0].function.name === 'shell_exec', f5b.map((t) => t.function.name));
+  const f6 = ex3._toolsForNode({ tools: ['fs_read', 'nonexistent'] }, allTools);
+  ck('混合时保留有效匹配', f6.length === 1 && f6[0].function.name === 'fs_read', f6.map((t) => t.function.name));
+
   console.log(`\n${'═'.repeat(30)}\n  通过 ${pass} / 失败 ${fail}\n${'═'.repeat(30)}`);
   fs.rmSync(TMP, { recursive: true, force: true });
   process.exit(fail ? 1 : 0);
