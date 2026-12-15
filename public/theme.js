@@ -30,7 +30,7 @@
     { id: 'forest-dark', name: '森林绿', color: '#3ecf8e', dark: true, desc: '深林绿意', sw: ['#0a120e', '#122019', '#3ecf8e', '#a86bff'] },
     { id: 'warm-light', name: '暖灰米', color: '#b45309', dark: false, desc: '纸质阅读感', sw: ['#faf6ef', '#ffffff', '#b45309', '#78716c'] },
     { id: 'moss-uee', name: '领航员 · UEE', color: '#e8a33d', dark: true, desc: '琥珀仪表 / 机械缝隙 / 硬核', sw: ['#070a0d', '#10171d', '#e8a33d', '#5cc8ff'] },
-    { id: 'mos-forge', name: '铁砧 · 重工', color: '#ff8a1f', dark: true, desc: '枪灰钢板 / 警示琥珀 / 棱角切角 / 铆钉刻度', sw: ['#0c0e10', '#1a1e22', '#ff8a1f', '#6fd3e8'] },
+    { id: 'mos-forge', name: '铁砧 · 重工', color: '#d2b22e', dark: true, desc: '高级灰底 / 芥末黄点缀 / 细线留白 / 棱角', sw: ['#272c33', '#363d46', '#d2b22e', '#7fb4c9'] },
   ];
 
   const FONT_STACKS = {

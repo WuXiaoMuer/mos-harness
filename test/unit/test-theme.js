@@ -93,13 +93,22 @@ const REQUIRED_TOKENS = ['--bg', '--bg-2', '--bg-3', '--bg-4', '--line', '--line
 const missing = REQUIRED_TOKENS.filter((k) => !new RegExp(k.replace(/-/g, '\\-') + '\\s*:').test(block));
 t('色彩令牌齐全', missing.length === 0, missing);
 
-t('主色是警示琥珀', /--accent:\s*#ff8a1f/i.test(block));
-t('底色是枪灰', /--bg:\s*#0c0e10/i.test(block));
+t('主色是芥末黄', /--accent:\s*#d2b22e/i.test(block));
+t('底色是中灰', /--bg:\s*#30363e/i.test(block));
+t('底色不是近黑', !/--bg:\s*#0[0-9a-f]/i.test(block), block.match(/--bg:[^;]*/)?.[0]);
+t('侧栏与主底不同明度', /#292e35/.test(forge), '侧栏需独立一档');
 t('近直角', /--radius:\s*2px/.test(block));
 t('圆角档位被覆盖', /html\[data-theme='mos-forge'\]\[data-radius/.test(forge));
-t('有斜纹警示带', /--fg-hazard/.test(forge));
-t('有铆钉装饰', /--fg-rivet/.test(forge));
-t('有切角', /clip-path:\s*polygon/.test(forge));
+// 装饰克制：切角、伪元素、渐变都要少，避免「用力过猛」
+const clipCount = (forge.match(/clip-path:\s*polygon/g) || []).length;
+t('切角控制在 3 处以内', clipCount <= 3, clipCount);
+const pseudoCount = (forge.match(/::(before|after)/g) || []).length;
+t('伪元素控制在 8 处以内', pseudoCount <= 8, pseudoCount);
+t('没有满屏网格', !/background-size:\s*\d+px\s+\d+px/.test(forge));
+t('没有发光阴影', !/drop-shadow\(0 0 \d+px var\(--fg-glow\)\)/.test(forge));
+t('保留斜纹变量供少量使用', /--fg-hazard/.test(forge));
+t('保留铆钉变量供少量使用', /--fg-rivet/.test(forge));
+t('浮层用毛玻璃建立层次', /backdrop-filter:\s*blur/.test(forge));
 t('广告清洗器没被主题覆盖 style', !/--fg-hazard[^;]*;[\s\S]{0,200}style\s*=/.test(forge));
 
 console.log(`\n${'═'.repeat(46)}\n  通过 ${pass} / 失败 ${fail}\n${'═'.repeat(46)}`);
