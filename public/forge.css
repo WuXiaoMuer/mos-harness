@@ -20,30 +20,30 @@
   /* 高级灰阶梯：明度差拉开，色相统一在冷灰蓝。
      界面的层次靠明度分布建立 —— 实测发现单一底色占满 93% 画面会显得死板，
      参考画面的主色只占 37%–72%，其余由不同明度的面与线撑起来。 */
-  --bg: #30363e;             /* 主底：会话区 */
-  --bg-2: #383f48;           /* 浮层 / 卡片 */
-  --bg-3: #434a54;           /* hover / 控件 */
-  --bg-4: #4f5762;           /* 按下 / 选中 */
-  --line: #565e69;           /* 细线 */
-  --line-soft: #464d57;      /* 更弱的分隔线 */
-  --text: #f5f6f8;
-  --text-2: #cfd3d8;
-  --muted: #9da3ab;
-  --muted-dim: #7b828b;
+  --bg: #3a4049;             /* 主底：会话区 */
+  --bg-2: #434a54;           /* 浮层 / 卡片 */
+  --bg-3: #4e5660;           /* hover / 控件 */
+  --bg-4: #5a626d;           /* 按下 / 选中 */
+  --line: #626a75;           /* 细线 */
+  --line-soft: #505862;      /* 更弱的分隔线 */
+  --text: #f7f8f9;
+  --text-2: #d6dade;
+  --muted: #a8aeb6;
+  --muted-dim: #878e97;
   /* 品牌色：芥末黄，低饱和 */
   --accent: #d2b22e;
   --accent-2: #e0c046;
   --accent-dim: rgba(210, 178, 46, 0.12);
-  --danger: #d9634f;
+  --danger: #e8785f;
   --ok: #5fae8a;
   --warn: #d9a441;
   --purple: #7fb4c9;
-  --user-bubble: #404751;
-  --user-bubble-border: #59616c;
-  --ai-bubble: #363d46;
-  --ai-bubble-border: #4f5762;
-  --code-bg: #23282e;
-  --code-head: #2a2f36;
+  --user-bubble: #4b535e;
+  --user-bubble-border: #646c78;
+  --ai-bubble: #414852;
+  --ai-bubble-border: #5a626d;
+  --code-bg: #2b3037;
+  --code-head: #333941;
   --shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
   --radius: 2px;
   --msg-font-size: 14px;
@@ -87,11 +87,11 @@ html[data-theme='mos-forge'][data-radius='round'] {
 }
 /* 侧栏比会话区暗一档：侧栏是「结构」，会话区是「内容」 */
 [data-theme='mos-forge'] .sidebar {
-  background: #292e35;
+  background: #323841;
   border-right: 1px solid var(--line);
 }
 [data-theme='mos-forge'] .topbar {
-  background: #343a43;
+  background: #3e454f;
   border-bottom: 1px solid var(--line);
 }
 
@@ -115,7 +115,9 @@ html[data-theme='mos-forge'][data-radius='round'] {
   font-size: 13.5px;
 }
 
-/* ── 按钮：近直角，主按钮用芥末黄实底 ── */
+/* ── 按钮：近直角。
+   黄色实底只留给「唯一的关键操作」，大块实心黄会抢走全屏视觉重心，
+   侧栏「新对话」这种高频但不关键的入口改成描边 + 悬停才亮。 ── */
 [data-theme='mos-forge'] .btn {
   border-radius: 0;
   letter-spacing: .4px;
@@ -142,12 +144,23 @@ html[data-theme='mos-forge'][data-radius='round'] {
 [data-theme='mos-forge'] .icon-btn { border-radius: 0; }
 [data-theme='mos-forge'] .icon-btn:hover { background: var(--bg-3); color: var(--text); }
 
-/* ── 新对话按钮 ── */
+/* ── 新对话按钮：描边，悬停才压黄 ── */
 [data-theme='mos-forge'] #btnNewChat {
   border-radius: 0;
   letter-spacing: 1.2px;
   font-size: 13px;
+  /* 去掉实心黄底，改描边：高频入口不该是全屏最重的色块 */
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--line);
 }
+[data-theme='mos-forge'] #btnNewChat:hover:not(:disabled) {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+  filter: none;
+}
+[data-theme='mos-forge'] #btnNewChat svg { color: var(--accent); opacity: 1; }
 
 /* ── 侧栏分段标签：细线分隔，选中态一条黄线 ── */
 [data-theme='mos-forge'] .side-tabs { gap: 0; padding: 0; }
@@ -225,7 +238,9 @@ html[data-theme='mos-forge'][data-radius='round'] {
 }
 
 /* ── 消息：硬边气泡，AI 侧一条细黄线，其余留白 ── */
-[data-theme='mos-forge'] .msg { margin-bottom: 24px; }
+/* 放宽消息容器：chat.css 的 860px 在宽屏上右半边全空，表格与代码块被压窄 */
+[data-theme='mos-forge'] .msg { margin-bottom: 24px; max-width: 1120px; }
+[data-theme='mos-forge'] .msg-body { max-width: 86%; }
 [data-theme='mos-forge'] .msg-avatar {
   border-radius: 0;
   font-family: var(--mono);
@@ -287,10 +302,16 @@ html[data-theme='mos-forge'][data-radius='round'] {
   color: var(--text);
 }
 [data-theme='mos-forge'] .welcome h1::after { display: none; }
+/* logo：appearance.css 给的是 accent→purple 黄绿渐变 + 发光，与冷灰基调冲突。
+   改纯色浅灰，靠明度而不是彩色发光出场。 */
+[data-theme='mos-forge'] .wl-logo {
+  background: var(--text-2);
+  filter: none;
+}
 [data-theme='mos-forge'] .wl-eyebrow {
   font-family: var(--mono);
   letter-spacing: 2px;
-  color: var(--accent);
+  color: var(--muted);
 }
 [data-theme='mos-forge'] .wl-card {
   border-radius: 0;
@@ -317,19 +338,30 @@ html[data-theme='mos-forge'][data-radius='round'] {
 
 /* ── 输入区：细边框，聚焦时黄线 + 极弱外晕 ── */
 [data-theme='mos-forge'] .composer {
-  background: #343a43;
+  background: #3e454f;
   border-top: 1px solid var(--line);
 }
 [data-theme='mos-forge'] .composer-box {
   border-radius: 0;
   border: 1px solid var(--line);
-  background: #3e454f;
+  background: #474e59;
 }
 [data-theme='mos-forge'] .composer-box:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
 }
-[data-theme='mos-forge'] .composer-box .send { border-radius: 0; }
+/* 发送按钮：平时描边，仅聚焦输入时才压黄 —— 黄色留给「正在输入」这个动作状态 */
+[data-theme='mos-forge'] .composer-box .send {
+  border-radius: 0;
+  background: var(--bg-4);
+  color: var(--text-2);
+  border: 1px solid var(--line);
+}
+[data-theme='mos-forge'] .composer-box:focus-within .send {
+  background: var(--accent-fill);
+  color: var(--accent-on);
+  border-color: transparent;
+}
 [data-theme='mos-forge'] .composer-box .attach { border-radius: 0; }
 [data-theme='mos-forge'] .composer-top .qp {
   border-radius: 0;
@@ -353,6 +385,12 @@ html[data-theme='mos-forge'][data-radius='round'] {
   font-family: var(--mono);
   letter-spacing: .4px;
   font-size: 11px;
+}
+/* 权限按钮：layout.css 给 .workspace 铺了 accent-dim 黄底，
+   窄小控件上色块会显得脏。改成只描边 + 黄字，底色保持透明。 */
+[data-theme='mos-forge'] .perm-btn.workspace,
+[data-theme='mos-forge'] .perm-btn.full {
+  background: transparent;
 }
 [data-theme='mos-forge'] .composer-bar .icon-btn { border-radius: 0; }
 
@@ -523,15 +561,15 @@ html[data-theme='mos-forge'][data-radius='round'] {
 [data-theme='mos-forge'] {
   --a-amber: #d2b22e;
   --a-amber2: #e0c046;
-  --a-bg: #30363e;
-  --a-bg2: #383f48;
-  --a-bg3: #434a54;
-  --a-line: #565e69;
-  --a-text: #f5f6f8;
-  --a-text2: #cfd3d8;
-  --a-muted: #9da3ab;
+  --a-bg: #3a4049;
+  --a-bg2: #434a54;
+  --a-bg3: #4e5660;
+  --a-line: #626a75;
+  --a-text: #f7f8f9;
+  --a-text2: #d6dade;
+  --a-muted: #a8aeb6;
   --a-ok: #5fae8a;
-  --a-danger: #d9634f;
+  --a-danger: #e8785f;
   --a-warn: #d9a441;
   --a-cyan: #7fb4c9;
   --a-ui: 'Bahnschrift', 'DIN Alternate', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;

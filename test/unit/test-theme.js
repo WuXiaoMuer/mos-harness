@@ -94,9 +94,14 @@ const missing = REQUIRED_TOKENS.filter((k) => !new RegExp(k.replace(/-/g, '\\-')
 t('色彩令牌齐全', missing.length === 0, missing);
 
 t('主色是芥末黄', /--accent:\s*#d2b22e/i.test(block));
-t('底色是中灰', /--bg:\s*#30363e/i.test(block));
+t('底色是中灰', /--bg:\s*#3a4049/i.test(block));
 t('底色不是近黑', !/--bg:\s*#0[0-9a-f]/i.test(block), block.match(/--bg:[^;]*/)?.[0]);
-t('侧栏与主底不同明度', /#292e35/.test(forge), '侧栏需独立一档');
+t('侧栏与主底不同明度', /#323841/.test(forge), '侧栏需独立一档');
+// 黄色实底只留给关键操作：新对话与发送按钮平时不能是实心黄块
+t('新对话按钮不是实心黄', /#btnNewChat\s*\{[\s\S]{0,400}background:\s*transparent/.test(forge));
+t('发送按钮平时不是实心黄', /\.composer-box \.send\s*\{[\s\S]{0,300}background:\s*var\(--bg-4\)/.test(forge));
+t('logo 不用黄绿渐变', /\.wl-logo\s*\{[\s\S]{0,200}background:\s*var\(--text-2\)/.test(forge));
+t('消息容器放宽', /\.msg\s*\{[^}]*max-width:\s*1120px/.test(forge));
 t('近直角', /--radius:\s*2px/.test(block));
 t('圆角档位被覆盖', /html\[data-theme='mos-forge'\]\[data-radius/.test(forge));
 // 装饰克制：切角、伪元素、渐变都要少，避免「用力过猛」
